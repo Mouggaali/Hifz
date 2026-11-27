@@ -1052,14 +1052,15 @@
     if (end < 0) {
       M.carry2 = { u0: job.u0, audio: job.audio }; // bewaren en voor het volgende stukje plakken
       M.misses = (M.misses || 0) + 1;
-      showHeard('', '');
-      const h = $('#heard');
-      const s = document.createElement('span');
-      s.className = 'ph'; s.dir = 'ltr';
-      s.textContent = M.misses >= 2
-        ? 'Ik hoor niet de woorden die nu komen. Begin opnieuw bij het omlijnde woord, of tik op Hint.'
-        : 'Niet herkend. Ga verder bij het omlijnde woord.';
-      h.insertBefore(s, h.firstChild);
+      // Eén keer niets herkend gebeurt vaker (een restbrokje, ademhaling); pas bij de tweede keer melden.
+      if (M.misses >= 2) {
+        showHeard('', '');
+        const h = $('#heard');
+        const s = document.createElement('span');
+        s.className = 'ph'; s.dir = 'ltr';
+        s.textContent = 'Ik hoor niet de woorden die nu komen. Begin opnieuw bij het omlijnde woord, of tik op Hint.';
+        h.insertBefore(s, h.firstChild);
+      }
       return;
     }
     M.misses = 0;
