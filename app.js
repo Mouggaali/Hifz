@@ -944,6 +944,10 @@
           }
         } finally {
           pumpQueue(); // ook bij een fout altijd door met het volgende stukje
+          // Pauze begonnen terwijl het model bezig was: de voorlopige eindbeoordeling nu alsnog starten.
+          const v = M.vad;
+          if (!M.busy && M.wantSpec && v && v.speaking && v.segId === M.wantSpec && v.silent > 0) streamPreview(true);
+          if (!M.busy) M.wantSpec = null;
         }
       }
     };
@@ -1257,7 +1261,7 @@
         else if (v.seg.length * 30 >= MAX_MS) splitAtQuietest(thr);
         // tussenstand tijdens het reciteren (zie streamPreview)
         if (v.speaking && !M.holdQueue) {
-          if (!speech && v.silent * 30 === SPEC_MS && fresh >= MIN_VOICED_MS) { v.sinceStream = 0; streamPreview(true); }
+          if (!speech && v.silent * 30 === SPEC_MS && fresh >= MIN_VOICED_MS) { v.sinceStream = 0; if (M.busy) M.wantSpec = v.segId; else streamPreview(true); }
           else if (++v.sinceStream * 30 >= STREAM_MS * (1 + v.seg.length * 30 / 6000)) { v.sinceStream = 0; if (fresh >= 600) streamPreview(); }
         }
       }
