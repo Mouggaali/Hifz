@@ -934,6 +934,7 @@
         const job = M.job; M.job = null;
         try {
           if (m.error) toast('Herkenning mislukt: ' + m.error, 'warn');
+          else if (job && job.preview) applyPreview(job, m.scores, m.base, m.eot);
           else if (job) {
             M.stats.push({ secs: job.secs, ms: m.ms });
             if (M.stats.length > 20) M.stats.shift();
@@ -965,6 +966,45 @@
       M.worker.postMessage({ type: 'load', model: want });
     }
     return p;
+  }
+
+  // Tussenstand tijdens het reciteren: elke STREAM_MS wordt het stuk tot nu toe gecontroleerd, en de
+  // herkende woorden lichten alvast (licht) op. De definitieve beoordeling volgt na je pauze.
+  // Alleen als het model niets anders te doen heeft en het apparaat snel genoeg is.
+  const STREAM_MS = 1500;
+  function streamPreview() {
+    const v = M.vad;
+    if (!v || !v.speaking || M.busy || M.queue.length || M.state !== 'ready') return;
+    if (!S.words.length || S.finished || S.p >= S.words.length || M.carry2) return;
+    const recent = M.stats.slice(-5);
+    if (recent.length && recent.reduce((t, x) => t + x.ms, 0) / recent.length > 2500) return; // te traag apparaat
+    const frames = v.seg;
+    const audio = new Float32Array(frames.length * FRAME);
+    frames.forEach((f, i) => audio.set(f, i * FRAME));
+    const u0 = S.words[S.p].unit;
+    const n = Math.min(S.units.length - u0, Math.ceil(audio.length / 16000 * 3) + 4, 45);
+    const units = S.units.slice(u0, u0 + n).map(u => u.text);
+    const context = v.afterSplit && u0 > 0 ? S.units[u0 - 1].text : '';
+    M.job = { u0, n, secs: audio.length / 16000, preview: true };
+    M.busy = true;
+    M.worker.postMessage({ type: 'verify', id: M.nextId++, audio, units, context, model: M.model }, [audio.buffer]);
+  }
+  function applyPreview(job, scores, base, eot) {
+    if (!S.words.length || S.finished || !S.listening) return;
+    if (S.words[S.p] && S.words[S.p].unit !== job.u0) return;
+    const { start, end } = chooseRange(job, scores, base, eot);
+    const last = end - 1; // laatste woord misschien nog niet af: dat pas bij de definitieve beoordeling
+    if (end < 0 || last < start) return;
+    const st = S.status.slice(), tent = st.map(() => false);
+    let prevErr = start > 0;
+    for (let k = start; k <= last; k++) {
+      const u = S.units[job.u0 + k];
+      const ok = scores[k] >= (prevErr ? VERIFY_THR_AFTER_ERR : VERIFY_THR);
+      prevErr = !ok;
+      for (let i = u.start; i < u.end; i++) { st[i] = ok ? 'ok' : 'err'; tent[i] = true; }
+    }
+    render(st, S.units[job.u0 + last].end, tent);
+    M.previewCount = (M.previewCount || 0) + 1;
   }
 
   // Volgende stukje laten controleren tegen de verwachte woorden vanaf waar je nu bent.
@@ -1189,7 +1229,7 @@
         v.noise = Math.max(0.001, v.noise * 0.95 + rms * 0.05);
         v.pre.push(frame);
         if (v.pre.length > 10) v.pre.shift();
-        if (speech) { v.speaking = true; v.seg = v.pre.splice(0); v.silent = 0; v.voiced = 1; }
+        if (speech) { v.speaking = true; v.seg = v.pre.splice(0); v.silent = 0; v.voiced = 1; v.sinceStream = 0; }
       } else {
         v.seg.push(frame);
         if (speech) { v.silent = 0; v.voiced++; } else v.silent++;
@@ -1197,6 +1237,8 @@
         if (v.silent * 30 >= PAUSE_MS && fresh >= MIN_VOICED_MS) flushSegment(false);
         else if (v.silent * 30 >= LONG_GAP_MS) { if (fresh >= 250) flushSegment(false); else discardSegment(); } // lang stil: einde, of ruis
         else if (v.seg.length * 30 >= MAX_MS) splitAtQuietest(thr);
+        // tussenstand tijdens het reciteren (zie streamPreview)
+        if (v.speaking && !M.holdQueue && ++v.sinceStream * 30 >= STREAM_MS) { v.sinceStream = 0; if (fresh >= 600) streamPreview(); }
       }
     }
     v.rest = all.slice(off);
@@ -1252,6 +1294,22 @@
     M.holdQueue = false;
     M.vad = null;
     return M.queue.splice(before).map(x => x.audio);
+  }
+
+  // Voor testen: audio in echte tijd aanbieden, alsof je nu reciteert (met tussenstanden).
+  // Geeft het aantal tussenstanden en de wachttijd na het laatste geluid.
+  async function simulateLive(samples) {
+    await loadModel();
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    S.listening = true; M.vad = newVad(); M.carry = new Float32Array(0); M.previewCount = 0;
+    for (let i = 0; i < samples.length; i += 4096) { feed(samples.subarray(i, i + 4096), 16000); await sleep(256); }
+    const tEnd = performance.now();
+    await sleep(PAUSE_MS); // zoals bij echt reciteren: de app wacht op je pauze
+    flushSegment(true);
+    while (M.queue.length || M.busy) await sleep(20);
+    const wait = performance.now() - tEnd;
+    S.listening = false; M.vad = null;
+    return { previews: M.previewCount, waitAfterLastSoundMs: Math.round(wait) };
   }
 
   // Voor testen zonder microfoon: audio (of een audiobestand) via de echte weg laten verwerken,
@@ -1478,7 +1536,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, vadTest, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).

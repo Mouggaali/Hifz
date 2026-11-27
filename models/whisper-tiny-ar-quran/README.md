@@ -12,10 +12,11 @@ Klein, snel spraakmodel voor Koran-recitatie: de standaard voor herkenning op he
 2. De decoder berekent `cache_position` zelf (`range(past_len, past_len + seq_len)`) in plaats van die als invoer te verwachten, zodat hij werkt met Transformers.js 3.8.1.
 3. Dynamisch gekwantiseerd naar 8 bit (MatMul en Gather, uint8) met ONNX Runtime 1.32.0.
 4. `generation_config.json` is overgenomen van `openai/whisper-tiny`.
+5. De encoder accepteert elke lengte audio in plaats van altijd 30 s: de positie-tabel wordt afgeknipt op de werkelijke lengte (`Slice` op `embed_positions.weight`) en de invoerlengte is variabel. Bij 30 s is de uitkomst gelijk aan het origineel; de app knipt af op de opname + 0,5 s, wat de encoder ongeveer 3× sneller maakt.
 
 De app gebruikt het model niet om vrij te transcriberen maar om de verwachte tekst te controleren (zie de README van de app). Bij gewone reciteurs werkte dat met dit kleine model beter dan met de base-versie, en sneller.
 
 | Bestand | SHA-256 |
 |---|---|
-| `onnx/encoder_model_quantized.onnx` | `2a20321f52746ab2bbb5e6958f09b7e2c45bc13f7ec7cd65fa10ac1825acdbc1` |
+| `onnx/encoder_model_quantized.onnx` | `d4991708ef3c33fa7c0f22da8da116954cc1ddb986e6ebd7e6e4f94e6f37dc8e` |
 | `onnx/decoder_model_merged_quantized.onnx` | `8953131a57891d0bb08717cc9d854988982f9a245712ad39289f293e89f25b8b` |
