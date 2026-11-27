@@ -249,7 +249,7 @@
     const h = $('#heard');
     h.innerHTML = '';
     if (!heardFinal && !interim) {
-      const loadingModel = settings.engine === 'tarteel' && M.state === 'loading';
+      const loadingModel = isModel() && M.state === 'loading';
       const msg = !S.listening ? 'Wat de app hoort verschijnt hier.'
         : loadingModel ? ($('#modelStatus').textContent || 'Tarteel-model laden…') + ' Even geduld, daarna kun je beginnen.'
         : 'Ik luister… begin met reciteren.';
@@ -778,7 +778,7 @@
   let rec = null, nextFinal = 0;
 
   function startListening() {
-    if (settings.engine === 'tarteel') { startModelListening(); return; }
+    if (isModel()) { startModelListening(); return; }
     if (!SR) { toast('Spraakherkenning van Google werkt in deze browser niet. Gebruik Chrome of Edge, of kies bij Herkenning het Tarteel-model.', 'warn'); return; }
     if (!S.words.length) return;
     if (S.finished) reset();
@@ -822,10 +822,17 @@
   }
 
   /* ---------- Tarteel-model (proef): herkenning op je eigen apparaat ---------- */
-  // Het model (whisper-base-ar-quran van Tarteel, Apache-2.0) draait in asr-worker.js.
+  // De modellen (whisper-tiny/base-ar-quran van Tarteel, Apache-2.0) draaien in asr-worker.js.
   // Hier: microfoon opnemen, omzetten naar 16 kHz, knippen bij pauzes en de stukjes laten herkennen.
+  const MODELS = {
+    'tarteel': { name: 'whisper-tiny-ar-quran', label: 'Tarteel-model (snel)' },
+    'tarteel-base': { name: 'whisper-base-ar-quran', label: 'Tarteel-model (nauwkeurig)' }
+  };
+  function isModel() { return Object.prototype.hasOwnProperty.call(MODELS, settings.engine); }
+  const curModel = () => (MODELS[settings.engine] || MODELS.tarteel).name;
+  const curLabel = () => (MODELS[settings.engine] || MODELS.tarteel).label;
   const M = {
-    worker: null, state: 'idle', // idle | loading | ready | error
+    worker: null, state: 'idle', model: null, // state: idle | loading | ready | error
     files: {}, waiters: [], queue: [], busy: false, nextId: 1,
     stream: null, ctx: null, node: null, sink: null, starting: false,
     vad: null, carry: new Float32Array(0), stats: []
@@ -843,21 +850,24 @@
     M.worker.onmessage = e => {
       const m = e.data;
       if (m.type === 'progress') {
+        if (m.model !== M.model) return;
         const p = m.p;
         if (p.file && p.total) M.files[p.file] = { loaded: p.loaded || 0, total: p.total };
         if (p.status === 'done' && p.file && M.files[p.file]) M.files[p.file].loaded = M.files[p.file].total;
         const f = Object.values(M.files);
         const tot = f.reduce((t, x) => t + x.total, 0), got = f.reduce((t, x) => t + x.loaded, 0);
         if (tot > 2e6) {
-          const msg = `Tarteel-model downloaden… ${Math.round(100 * got / tot)}% (${Math.round(got / 1e6)} van ${Math.round(tot / 1e6)} MB)`;
+          const msg = `${curLabel()} downloaden… ${Math.round(100 * got / tot)}% (${Math.round(got / 1e6)} van ${Math.round(tot / 1e6)} MB)`;
           modelStatus(msg);
           if (S.listening) showHeard('', '');
         }
       } else if (m.type === 'ready') {
+        if (m.model !== M.model) return; // antwoord voor een model dat intussen niet meer gekozen is
         M.state = 'ready';
-        modelStatus('Tarteel-model staat klaar op dit apparaat ✓', 'ok');
+        modelStatus(`${curLabel()} staat klaar op dit apparaat ✓`, 'ok');
         M.waiters.splice(0).forEach(w => w.ok());
       } else if (m.type === 'error') {
+        if (m.model && m.model !== M.model) return;
         M.state = 'error';
         modelStatus('Het model kon niet geladen worden: ' + m.message, 'warn');
         M.waiters.splice(0).forEach(w => w.fail(new Error(m.message)));
@@ -867,7 +877,9 @@
         else {
           M.stats.push({ secs: m.secs, ms: m.ms });
           if (M.stats.length > 20) M.stats.shift();
-          if (m.text.trim()) commit(m.text);
+          // Doorgedraaide herhalingen (zelfde letter 4× of vaker) weghalen.
+          const text = m.text.replace(/([ء-ي])(?:[ً-ْٰ]*\1){3,}[ً-ْٰ]*/g, '').trim();
+          if (text) commit(text);
           else showHeard('', '');
         }
         pumpQueue();
@@ -881,14 +893,16 @@
   }
 
   function loadModel() {
+    const want = curModel();
+    if (M.model !== want) { M.model = want; M.state = 'idle'; } // ander model gekozen
     if (M.state === 'ready') return Promise.resolve();
     ensureWorker();
     const p = new Promise((ok, fail) => M.waiters.push({ ok, fail }));
     if (M.state !== 'loading') {
       M.state = 'loading';
       M.files = {};
-      modelStatus('Tarteel-model laden…');
-      M.worker.postMessage({ type: 'load' });
+      modelStatus(`${curLabel()} laden…`);
+      M.worker.postMessage({ type: 'load', model: want });
     }
     return p;
   }
@@ -897,11 +911,11 @@
     if (M.busy || !M.queue.length || M.state !== 'ready') { updateProcessing(); return; }
     const audio = M.queue.shift();
     M.busy = true;
-    M.worker.postMessage({ type: 'transcribe', id: M.nextId++, audio }, [audio.buffer]);
+    M.worker.postMessage({ type: 'transcribe', id: M.nextId++, audio, model: M.model }, [audio.buffer]);
     updateProcessing();
   }
   function updateProcessing() {
-    if (settings.engine !== 'tarteel') return;
+    if (!isModel()) return;
     const n = M.queue.length + (M.busy ? 1 : 0);
     const h = $('#heard');
     let tag = h.querySelector ? h.querySelector('.proc') : null;
@@ -979,8 +993,10 @@
     vadPush(out);
   }
 
-  // Spraakdetectie op energie: een stukje eindigt na een pauze van 0,7 s, of na 14 s.
+  // Spraakdetectie op energie: een stukje eindigt na een pauze van 0,55 s, of na 8 s op het stilste moment.
+  // Korte stukjes = korte wachttijd: het vorige stukje wordt al herkend terwijl je doorreciteert.
   const FRAME = 480; // 30 ms bij 16 kHz
+  const PAUSE_MS = 500, MAX_MS = 10000, OVERLAP_FRAMES = 20; // overlap 0,6 s bij knippen zonder pauze
   function newVad() { return { noise: 0.004, speaking: false, pre: [], seg: [], silent: 0, voiced: 0, rest: new Float32Array(0) }; }
   function vadPush(samples) {
     const v = M.vad;
@@ -993,8 +1009,10 @@
       let e = 0;
       for (let i = 0; i < FRAME; i++) e += f[i] * f[i];
       const rms = Math.sqrt(e / FRAME);
-      const speech = rms > Math.max(v.noise * 3, 0.008);
+      const thr = Math.max(v.noise * 3, 0.008);
+      const speech = rms > thr;
       const frame = f.slice();
+      frame.rms = rms;
       if (!v.speaking) {
         v.noise = Math.max(0.001, v.noise * 0.95 + rms * 0.05);
         v.pre.push(frame);
@@ -1003,10 +1021,24 @@
       } else {
         v.seg.push(frame);
         if (speech) { v.silent = 0; v.voiced++; } else v.silent++;
-        if (v.silent * 30 >= 700 || v.seg.length * 30 >= 14000) flushSegment(false);
+        if (v.silent * 30 >= PAUSE_MS) flushSegment(false);
+        else if (v.seg.length * 30 >= MAX_MS) splitAtQuietest(thr);
       }
     }
     v.rest = all.slice(off);
+  }
+  // Te lang zonder pauze: knip op het stilste moment van de laatste 2 s. Het volgende stukje begint
+  // 0,6 s eerder (overlap), zodat een doorgeknipt woord daar heel in staat; herhaalde woorden en
+  // losse brokjes negeert de vergelijking al.
+  function splitAtQuietest(thr) {
+    const v = M.vad, seg = v.seg;
+    let k = seg.length - 1;
+    for (let i = Math.max(1, seg.length - 67); i < seg.length; i++) if (seg[i].rms < seg[k].rms) k = i;
+    const rest = seg.slice(Math.max(0, k + 1 - OVERLAP_FRAMES));
+    emitFrames(seg.splice(0, k + 1), v.voiced);
+    v.seg = rest;
+    v.voiced = rest.filter(f => f.rms > thr).length;
+    v.silent = 0;
   }
   function flushSegment(final) {
     const v = M.vad;
@@ -1014,13 +1046,17 @@
     v.speaking = false;
     const frames = v.seg.splice(0);
     v.silent = 0;
-    if (v.voiced * 30 < 300) { v.voiced = 0; return; } // te kort: geen spraak
+    const voiced = v.voiced;
     v.voiced = 0;
+    emitFrames(frames, voiced);
+    if (!final) showHeard('', '');
+  }
+  function emitFrames(frames, voiced) {
+    if (voiced * 30 < 300) return; // te kort: geen spraak
     const audio = new Float32Array(frames.length * FRAME);
     frames.forEach((f, i) => audio.set(f, i * FRAME));
     M.queue.push(audio);
     pumpQueue();
-    if (!final) showHeard('', '');
   }
 
   // Voor testen: audio in blokken door de 16 kHz-omzetting en spraakdetectie halen; geeft de stukjes terug.
@@ -1044,7 +1080,7 @@
       const prev = M.worker.onmessage;
       const id = M.nextId++;
       M.worker.onmessage = e => { if (e.data.type === 'result' && e.data.id === id) { M.worker.onmessage = prev; res(e.data); } else prev(e); };
-      M.worker.postMessage({ type: 'transcribe', id, audio }, [audio.buffer]);
+      M.worker.postMessage({ type: 'transcribe', id, audio, model: M.model }, [audio.buffer]);
     });
   }
 
@@ -1160,12 +1196,12 @@
         if (k === 'speed') audio.playbackRate = +settings.speed;
         if (k === 'reciter' && play.on) playCurrent();
         if (k === 'engine') updateEngineUi();
-        if (k === 'engine' && settings.engine === 'tarteel') loadModel().catch(() => {});
+        if (k === 'engine' && isModel()) loadModel().catch(() => {});
         if ((k === 'lang' || k === 'engine') && wasListening) startListening();
       });
     }
     updateEngineUi();
-    if (settings.engine === 'tarteel') loadModel().catch(() => {});
+    if (isModel()) loadModel().catch(() => {});
     $('#loop').checked = !!settings.loop;
     $('#loop').addEventListener('change', e => { settings.loop = e.target.checked; saveSettings(); });
     $('#goal').value = settings.goal;
@@ -1215,14 +1251,14 @@
   }
 
   function updateEngineUi() {
-    const t = settings.engine === 'tarteel';
+    const t = isModel();
     $('#langFld').hidden = t;
     $('#srNote').textContent = t
-      ? 'Proef: het Koran-spraakmodel van Tarteel draait op je eigen apparaat. Je stem verlaat je apparaat niet. De eerste keer wordt het model eenmalig gedownload (ongeveer 110 MB, liefst via wifi). Herkenning gebeurt per stukje, na een korte pauze.'
+      ? `Proef: het Koran-spraakmodel van Tarteel draait op je eigen apparaat; je stem verlaat je apparaat niet. De eerste keer wordt het eenmalig gedownload (${settings.engine === 'tarteel-base' ? 'ongeveer 110 MB' : 'ongeveer 65 MB'}, liefst via wifi). De woorden verschijnen per stukje, na een korte pauze.`
       : SR ? 'Je stem wordt via de spraakdienst van je browser (Google of Microsoft) omgezet naar tekst.'
         : 'Deze browser ondersteunt de spraakdienst van Google niet. Gebruik Chrome of Edge, of kies hierboven het Tarteel-model.';
     if (!t) modelStatus('');
-    else if (M.state === 'ready') modelStatus('Tarteel-model staat klaar op dit apparaat ✓', 'ok');
+    else if (M.state === 'ready' && M.model === curModel()) modelStatus(`${curLabel()} staat klaar op dit apparaat ✓`, 'ok');
     const banner = document.querySelector('.banner');
     if (banner) banner.hidden = t;
   }
@@ -1233,7 +1269,7 @@
       const b = document.createElement('div');
       b.className = 'banner';
       b.textContent = 'Deze browser kan de spraakdienst van Google niet gebruiken. Open de app in Chrome of Edge, of kies links bij Herkenning het Tarteel-model.';
-      b.hidden = settings.engine === 'tarteel';
+      b.hidden = isModel();
       document.body.prepend(b);
     }
     setVis(settings.vis);
