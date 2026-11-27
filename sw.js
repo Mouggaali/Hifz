@@ -1,6 +1,6 @@
 // Service worker: maakt de app installeerbaar en laat de tekst ook zonder internet werken.
 // Verhoog VERSION bij elke wijziging aan de app-bestanden.
-const VERSION = 'hifz-v13';
+const VERSION = 'hifz-v14';
 
 // Met deze twee headers is de pagina "cross-origin isolated": dan mag het spraakmodel meerdere
 // processorkernen gebruiken (veel sneller). 'credentialless' laat lettertypen, audio en de
@@ -39,7 +39,7 @@ self.addEventListener('fetch', e => {
   // App-bestanden: eerst het netwerk (zodat updates meteen binnenkomen), anders uit de cache.
   if (url.origin === location.origin) {
     e.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' }) // altijd even bij de server checken: updates komen direct binnen
         .then(res => { if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); } return isolate(res); })
         .catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('index.html')).then(isolate))
     );
