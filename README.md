@@ -7,13 +7,22 @@ Een web-app om de Koran te memoriseren. Je reciteert uit je hoofd terwijl de app
 ## Functies
 
 - **Meeluisteren** met de spraakherkenning van de browser (Chrome of Edge; op Android in Chrome).
-- **Proef: Tarteel-model op je eigen apparaat.** Kies bij Herkenning een Koran-spraakmodel van Tarteel (Apache-2.0): *snel* ([whisper-tiny-ar-quran](models/whisper-tiny-ar-quran/README.md), ongeveer 65 MB) of *nauwkeurig* ([whisper-base-ar-quran](models/whisper-base-ar-quran/README.md), ongeveer 110 MB). Het draait in je browser, je stem verlaat je apparaat niet, en het werkt ook in browsers zonder Google-spraakdienst.
+- **Proef: Tarteel-model op je eigen apparaat.** Kies bij Herkenning het Koran-spraakmodel van Tarteel ([whisper-tiny-ar-quran](models/whisper-tiny-ar-quran/README.md), Apache-2.0, ongeveer 65 MB). Het draait in je browser en je stem verlaat je apparaat niet. In plaats van vrij te raden wat je zei, **controleert** het per stukje welke van de verwachte woorden erin zitten (zie hieronder).
 - **Tekst tonen of verbergen:** zichtbaar, alleen het eerste woord, of helemaal verborgen.
 - **Stap voor stap leren:** luisteren, meelezen, met hints, uit het hoofd, en daarna de ayat aan elkaar.
 - **Herhaalschema:** de app plant zelf wanneer je een ayah herhaalt. Ayat met fouten komen snel terug, foutloze steeds later.
 - **Dagplan:** nieuw leren, recent geleerd herhalen en oude stof herhalen.
 - **Audio** van Alafasy, Al-Husary en Al-Minshawi, met herhalen en snelheid.
 - **Back-up** van je voortgang als bestand, om veilig te bewaren of over te zetten naar een ander apparaat.
+
+## Hoe het Tarteel-model je recitatie controleert
+
+1. De app knipt je opname bij pauzes in stukjes.
+2. Per stukje krijgt het model de woorden die je volgens de mushaf nu zou moeten zeggen, in de schrijfwijze waarop het getraind is (de "simple"-tekst, woord voor woord gekoppeld aan de Uthmani-tekst die je ziet).
+3. In één rekenstap geeft het model per woord hoe goed het bij de opname past, en dezelfde score tegen stilte (wat het model alleen uit het hoofd kent, scoort daar ook hoog).
+4. Daaruit volgt tot welk woord je kwam, welke woorden fout of overgeslagen zijn, en of je een hele ayah hebt overgeslagen.
+
+Getest op recitaties van gewone (niet-Arabischtalige) reciteurs uit de [RetaSy-dataset](https://huggingface.co/datasets/RetaSy/quranic_audio_dataset): bij 20 goed gereciteerde ayat die niet zijn gebruikt om af te stellen, werden 70 van de 72 woorden goed gerekend en het eindpunt elke keer juist gevonden. Vrij herkennen met hetzelfde model gaf bij zulke stemmen 53–81% woordfouten.
 
 ## Op je telefoon
 

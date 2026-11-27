@@ -8,14 +8,12 @@ Klein, snel spraakmodel voor Koran-recitatie: de standaard voor herkenning op he
 
 ## Wijzigingen ten opzichte van het origineel
 
-Dezelfde stappen als bij [whisper-base-ar-quran](../whisper-base-ar-quran/README.md):
-
-1. Omgezet naar ONNX met Optimum 1.23.3 en Transformers 4.46.3.
-2. De decoder berekent `cache_position` zelf, zodat hij werkt met Transformers.js 3.8.1.
-3. Dynamisch gekwantiseerd naar 8 bit (MatMul en Gather, uint8).
+1. Omgezet naar ONNX met Optimum 1.23.3 en Transformers 4.46.3 (taak `automatic-speech-recognition-with-past`).
+2. De decoder berekent `cache_position` zelf (`range(past_len, past_len + seq_len)`) in plaats van die als invoer te verwachten, zodat hij werkt met Transformers.js 3.8.1.
+3. Dynamisch gekwantiseerd naar 8 bit (MatMul en Gather, uint8) met ONNX Runtime 1.32.0.
 4. `generation_config.json` is overgenomen van `openai/whisper-tiny`.
 
-In een test op 8 recitaties (Alafasy, Al-Husary, Al-Minshawi) gaf dit model dezelfde uitkomst als de base-versie, en was het ruim 2,5 keer zo snel.
+De app gebruikt het model niet om vrij te transcriberen maar om de verwachte tekst te controleren (zie de README van de app). Bij gewone reciteurs werkte dat met dit kleine model beter dan met de base-versie, en sneller.
 
 | Bestand | SHA-256 |
 |---|---|

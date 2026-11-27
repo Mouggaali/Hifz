@@ -1,6 +1,6 @@
 // Service worker: maakt de app installeerbaar en laat de tekst ook zonder internet werken.
 // Verhoog VERSION bij elke wijziging aan de app-bestanden.
-const VERSION = 'hifz-v6';
+const VERSION = 'hifz-v7';
 
 // Met deze twee headers is de pagina "cross-origin isolated": dan mag het spraakmodel meerdere
 // processorkernen gebruiken (veel sneller). 'credentialless' laat lettertypen, audio en de
@@ -12,7 +12,7 @@ function isolate(res) {
   h.set('Cross-Origin-Embedder-Policy', 'credentialless');
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
 }
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'asr-worker.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'asr-worker.js', 'verify-core.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 const DATA = 'hifz-data';   // Koran-tekst van api.alquran.cloud
 const FONTS = 'hifz-fonts'; // Google Fonts
 

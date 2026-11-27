@@ -53,6 +53,45 @@
   const ISTIADHA = ['اعوذ', 'بالله', 'من', 'الشيطان', 'الرجيم'];
   const SADAQ = ['صدق', 'الله', 'العظيم'];
 
+  // Schrijfwijze van het spraakmodel: zonder pauzetekens, kleine Koranische tekens en alif khanjariya.
+  const MODEL_STRIP = /[ۖ-ۭ۞۩﻿ٰ]/g;
+  function modelWords(text, stripBism) {
+    let w = text.replace(MODEL_STRIP, '').split(/\s+/).filter(Boolean).map(d => ({ d, n: norm(d) })).filter(x => x.n);
+    if (stripBism && w.length > 4 && BISM.every((b, i) => w[i].n === b)) w = w.slice(4);
+    return w;
+  }
+  // Koppel twee woordenlijsten (genormaliseerd) aan elkaar: 1-op-1, 1-op-2 of 2-op-1
+  // (bijv. Uthmani يَٰٓأَيُّهَا = simple يَا أَيُّهَا). Geeft groepen { u: [indexen], s: [indexen] }.
+  function alignWords(U, W) {
+    const n = U.length, m = W.length, INF = 1e9;
+    const D = Array.from({ length: n + 1 }, () => new Float64Array(m + 1).fill(INF));
+    const B = Array.from({ length: n + 1 }, () => new Array(m + 1));
+    const d = (a, b) => { const x = noAlef(a), y = noAlef(b); return lev(x, y) / (Math.max(x.length, y.length) || 1); };
+    D[0][0] = 0;
+    const relax = (i, j, di, dj, c) => { if (i + di <= n && j + dj <= m && D[i][j] + c < D[i + di][j + dj]) { D[i + di][j + dj] = D[i][j] + c; B[i + di][j + dj] = [di, dj]; } };
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) {
+      if (D[i][j] >= INF) continue;
+      if (i < n && j < m) relax(i, j, 1, 1, d(U[i], W[j]));
+      if (i < n && j + 1 < m) relax(i, j, 1, 2, d(U[i], W[j] + W[j + 1]) + 0.05);
+      if (i + 1 < n && j < m) relax(i, j, 2, 1, d(U[i] + U[i + 1], W[j]) + 0.05);
+      if (i < n) relax(i, j, 1, 0, 1);
+      if (j < m) relax(i, j, 0, 1, 1);
+    }
+    const groups = [];
+    let i = n, j = m, extra = [];
+    while (i > 0 || j > 0) {
+      const [di, dj] = B[i][j];
+      const s = []; for (let k = j - dj; k < j; k++) s.push(k);
+      if (di === 0) { extra = s.concat(extra); j -= dj; continue; } // los simple-woord: bij de groep ervoor
+      const u = []; for (let k = i - di; k < i; k++) u.push(k);
+      groups.unshift({ u, s: s.concat(extra) });
+      extra = [];
+      i -= di; j -= dj;
+    }
+    if (extra.length && groups.length) groups[0].s = extra.concat(groups[0].s);
+    return groups;
+  }
+
   function tokenize(text) {
     const out = [];
     for (const t of text.split(/\s+/)) {
@@ -80,16 +119,18 @@
     store.set('hifz:surahs', l);
     return l;
   }
+  // Per ayah: t = Uthmani-tekst (die je ziet), s = "simple"-tekst (de schrijfwijze van het spraakmodel).
   async function loadSurahText(n) {
-    const key = 'hifz:text:' + n;
+    const key = 'hifz:text2:' + n;
     const hit = store.get(key);
     if (hit) return hit;
-    const d = await getJSON(`${API}/surah/${n}/quran-uthmani`);
-    const ayat = d.ayahs.map(a => ({ num: a.numberInSurah, g: a.number, t: a.text.replace(/﻿/g, '') }));
+    const [u, s] = await getJSON(`${API}/surah/${n}/editions/quran-uthmani,quran-simple`);
+    const ayat = u.ayahs.map((a, i) => ({ num: a.numberInSurah, g: a.number, t: a.text.replace(/﻿/g, ''), s: s.ayahs[i].text.replace(/﻿/g, '') }));
     // Bewaar maximaal 6 surahs, zodat er altijd ruimte blijft voor je voortgang.
     const lru = store.get('hifz:lru', []).filter(x => x !== n);
     lru.push(n);
-    while (lru.length > 6) store.del('hifz:text:' + lru.shift());
+    for (let k = 1; k <= 114; k++) store.del('hifz:text:' + k); // oude opslag (alleen Uthmani) opruimen
+    while (lru.length > 6) store.del('hifz:text2:' + lru.shift());
     store.set('hifz:lru', lru);
     store.set(key, ayat);
     return ayat;
@@ -100,6 +141,7 @@
     { surah: 1, from: 1, to: 7, vis: 'visible', reciter: 'ar.alafasy', repeat: '1', speed: '1', loop: false, lang: 'ar-SA', goal: 10, engine: 'google' },
     store.get('hifz:settings', {})
   );
+  if (settings.engine === 'tarteel-base') settings.engine = 'tarteel';
   const saveSettings = () => store.set('hifz:settings', settings);
 
   const S = {
@@ -122,7 +164,7 @@
   function build() {
     const m = $('#mushaf');
     m.innerHTML = '';
-    S.words = []; S.ayahs = [];
+    S.words = []; S.ayahs = []; S.units = [];
     const sn = S.surah.n;
     const hasBism = sn !== 1 && sn !== 9;
     if (S.from === 1 && hasBism) {
@@ -156,6 +198,14 @@
         S.words.push({ d: t.d, n: t.n, ai, el: w, peek: false });
       }
       A.end = S.words.length;
+      // Koppel de Uthmani-woorden aan de "simple"-woorden die het spraakmodel verwacht.
+      const sw = modelWords(a.s || a.t, a.num === 1 && hasBism);
+      for (const g of alignWords(toks.map(t => t.n), sw.map(x => x.n))) {
+        const unit = S.units.length;
+        const text = g.s.length ? g.s.map(j => sw[j].d).join(' ') : g.u.map(i => toks[i].d).join(' ').replace(MODEL_STRIP, '');
+        S.units.push({ start: A.start + g.u[0], end: A.start + g.u[g.u.length - 1] + 1, text });
+        for (const i of g.u) S.words[A.start + i].unit = unit;
+      }
       const end = document.createElement('button');
       end.type = 'button';
       end.className = 'ayah-end';
@@ -294,6 +344,7 @@
     for (let i = a.start; i < S.words.length; i++) S.status[i] = 'pending';
     for (let j = ai; j < S.ayahs.length; j++) { S.ayahs[j].done = false; S.ayahs[j].peeks = 0; }
     S.p = a.start; S.mism = 0; S.finished = false;
+    if (isModel()) prefetchBaseline();
     heardFinal = ''; showHeard('', '');
     render();
   }
@@ -822,12 +873,19 @@
   }
 
   /* ---------- Tarteel-model (proef): herkenning op je eigen apparaat ---------- */
-  // De modellen (whisper-tiny/base-ar-quran van Tarteel, Apache-2.0) draaien in asr-worker.js.
-  // Hier: microfoon opnemen, omzetten naar 16 kHz, knippen bij pauzes en de stukjes laten herkennen.
+  // Het model (whisper-tiny-ar-quran van Tarteel, Apache-2.0) draait in asr-worker.js.
+  // Hier: microfoon opnemen, omzetten naar 16 kHz, knippen bij pauzes, en per stukje laten
+  // CONTROLEREN welke van de verwachte woorden erin zitten (sneller en betrouwbaarder bij gewone
+  // stemmen dan vrij herkennen; zie de test op recitaties van gewone reciteurs).
   const MODELS = {
-    'tarteel': { name: 'whisper-tiny-ar-quran', label: 'Tarteel-model (snel)' },
-    'tarteel-base': { name: 'whisper-base-ar-quran', label: 'Tarteel-model (nauwkeurig)' }
+    'tarteel': { name: 'whisper-tiny-ar-quran', label: 'Tarteel-model' },
+    'tarteel-base': { name: 'whisper-tiny-ar-quran', label: 'Tarteel-model' } // oude keuze → zelfde model
   };
+  // Gemiddelde log-kans per woord waaronder een woord als fout/overgeslagen telt. Afgesteld op
+  // recitaties van gewone reciteurs (RetaSy): ±2% van de goede woorden komt eronder.
+  // Test: 79% van de overgeslagen/verkeerde woorden valt eronder.
+  let VERIFY_THR = -2.5;
+  const VERIFY_THR_AFTER_ERR = -4.0;
   function isModel() { return Object.prototype.hasOwnProperty.call(MODELS, settings.engine); }
   const curModel = () => (MODELS[settings.engine] || MODELS.tarteel).name;
   const curLabel = () => (MODELS[settings.engine] || MODELS.tarteel).label;
@@ -871,18 +929,20 @@
         M.state = 'error';
         modelStatus('Het model kon niet geladen worden: ' + m.message, 'warn');
         M.waiters.splice(0).forEach(w => w.fail(new Error(m.message)));
-      } else if (m.type === 'result') {
+      } else if (m.type === 'verified') {
         M.busy = false;
-        if (m.error) toast('Herkenning mislukt: ' + m.error, 'warn');
-        else {
-          M.stats.push({ secs: m.secs, ms: m.ms });
-          if (M.stats.length > 20) M.stats.shift();
-          // Doorgedraaide herhalingen (zelfde letter 4× of vaker) weghalen.
-          const text = m.text.replace(/([ء-ي])(?:[ً-ْٰ]*\1){3,}[ً-ْٰ]*/g, '').trim();
-          if (text) commit(text);
-          else showHeard('', '');
+        const job = M.job; M.job = null;
+        try {
+          if (m.error) toast('Herkenning mislukt: ' + m.error, 'warn');
+          else if (job) {
+            M.stats.push({ secs: job.secs, ms: m.ms });
+            if (M.stats.length > 20) M.stats.shift();
+            applyVerify(job, m.scores, m.base, m.eot);
+            if (job.done) job.done(m);
+          }
+        } finally {
+          pumpQueue(); // ook bij een fout altijd door met het volgende stukje
         }
-        pumpQueue();
       }
     };
     M.worker.onerror = e => {
@@ -907,12 +967,119 @@
     return p;
   }
 
+  // Volgende stukje laten controleren tegen de verwachte woorden vanaf waar je nu bent.
+  // Het venster wordt pas hier bepaald, dus na het verwerken van het vorige stukje.
   function pumpQueue() {
     if (M.busy || !M.queue.length || M.state !== 'ready') { updateProcessing(); return; }
-    const audio = M.queue.shift();
+    const seg = M.queue.shift();
+    if (!S.words.length || S.finished || S.p >= S.words.length) { M.queue.length = 0; M.carry2 = null; updateProcessing(); return; }
+    // Niet-herkend vorig stukje ervoor plakken (bijv. één lang aangehouden woord, dan een pauze):
+    // met meer context herkent het model beide beter. Maximaal 12 s.
+    if (M.carry2 && M.carry2.u0 === S.words[S.p].unit) {
+      const prev = M.carry2.audio, keep = Math.min(prev.length, Math.max(0, 12 * 16000 - seg.audio.length));
+      const joined = new Float32Array(keep + seg.audio.length);
+      joined.set(prev.subarray(prev.length - keep)); joined.set(seg.audio, keep);
+      seg.audio = joined;
+    }
+    M.carry2 = null;
+    const secs = seg.audio.length / 16000;
+    const u0 = S.words[S.p].unit;
+    // recitatie ~1–2,5 woorden per seconde; ruim genoeg aanbieden, het model kiest zelf het eindpunt
+    const n = Math.min(S.units.length - u0, Math.ceil(secs * 3) + 6, 45);
+    const units = S.units.slice(u0, u0 + n).map(u => u.text);
+    const context = seg.afterSplit && u0 > 0 ? S.units[u0 - 1].text : '';
+    M.job = { u0, n, secs, done: seg.done, audio: seg.audio.slice() }; // kopie: het origineel gaat naar de worker
     M.busy = true;
-    M.worker.postMessage({ type: 'transcribe', id: M.nextId++, audio, model: M.model }, [audio.buffer]);
+    M.worker.postMessage({ type: 'verify', id: M.nextId++, audio: seg.audio, units, context, model: M.model }, [seg.audio.buffer]);
     updateProcessing();
+  }
+
+  // Venster vanaf je huidige positie; de basislijn ervan alvast laten berekenen terwijl je reciteert.
+  const PREFETCH_UNITS = 45;
+  function prefetchBaseline() {
+    if (!isModel() || M.state !== 'ready' || !S.words.length || S.p >= S.words.length) return;
+    const u0 = S.words[S.p].unit;
+    const units = S.units.slice(u0, u0 + PREFETCH_UNITS).map(u => u.text);
+    if (M.lastPrefetch === u0 + '|' + units[0]) return;
+    M.lastPrefetch = u0 + '|' + units[0];
+    M.worker.postMessage({ type: 'prefetch', units, context: '', model: M.model });
+  }
+
+  // Tot waar heb je gereciteerd? Kies k met de hoogste
+  //   Σ_{i≤k} (score_i − basislijn_i − END_DELTA) + END_LAMBDA · eot_k
+  // Echt gesproken woorden scoren met audio duidelijk hoger dan tegen stilte; woorden die het model
+  // alleen uit het hoofd aanvult niet. eot_k is de log-kans dat de spraak na woord k stopt.
+  // Overgeslagen ayah: bij elke ayah-grens in het venster wordt ook "de woorden ervóór zijn
+  // overgeslagen" gewogen. Dat wint alleen als het de opname duidelijk beter verklaart (SKIP_MARGIN).
+  const END_DELTA = 0.3, END_LAMBDA = 0.3, SKIP_MARGIN = 0.5;
+  function chooseRange(job, scores, base, eot) {
+    if (!base) { // zonder basislijn: alleen op de absolute score
+      let acc = 0, best = 0, end = -1;
+      for (let k = 0; k < scores.length; k++) { acc += scores[k] - VERIFY_THR; if (acc > best) { best = acc; end = k; } }
+      return { start: 0, end };
+    }
+    const gain = scores.map((s, i) => s - base[i] - END_DELTA);
+    const from = s0 => {
+      let acc = 0, best = 0, end = -1;
+      for (let k = s0; k < gain.length; k++) {
+        acc += gain[k];
+        const j = acc + END_LAMBDA * (eot ? eot[k] : 0);
+        if (j > best) { best = j; end = k; }
+      }
+      return { start: s0, end, best };
+    };
+    let res = from(0);
+    for (let s = 1; s < gain.length; s++) {
+      const u = S.units[job.u0 + s];
+      if (!u || S.ayahs[S.words[u.start].ai].start !== u.start) continue; // alleen bij het begin van een ayah
+      const r = from(s);
+      if (r.end >= 0 && r.best > res.best + SKIP_MARGIN) res = r;
+    }
+    return res;
+  }
+
+  // Uitkomst verwerken: tot waar heb je gereciteerd, en welke woorden waren fout of overgeslagen?
+  function applyVerify(job, scores, base, eot) {
+    if (!S.words.length || S.finished) return;
+    if (S.words[S.p] && S.words[S.p].unit !== job.u0) return; // positie intussen veranderd (hint, opnieuw)
+    const { start, end } = chooseRange(job, scores, base, eot);
+    // overgeslagen ayah(-deel): als fout markeren
+    for (let k = 0; k < start && end >= 0; k++) {
+      const u = S.units[job.u0 + k];
+      for (let i = u.start; i < u.end; i++) S.status[i] = 'err';
+    }
+    if (start > 0 && end >= 0) toast('Je hebt een stuk overgeslagen; dat is rood gemarkeerd.', 'warn');
+    if (end < 0) {
+      M.carry2 = { u0: job.u0, audio: job.audio }; // bewaren en voor het volgende stukje plakken
+      M.misses = (M.misses || 0) + 1;
+      showHeard('', '');
+      const h = $('#heard');
+      const s = document.createElement('span');
+      s.className = 'ph'; s.dir = 'ltr';
+      s.textContent = M.misses >= 2
+        ? 'Ik hoor niet de woorden die nu komen. Begin opnieuw bij het omlijnde woord, of tik op Hint.'
+        : 'Niet herkend. Ga verder bij het omlijnde woord.';
+      h.insertBefore(s, h.firstChild);
+      return;
+    }
+    M.misses = 0;
+    const heard = [];
+    let prevErr = start > 0; // ook na een overgeslagen stuk geldt de mildere drempel
+    for (let k = start; k <= end; k++) {
+      const u = S.units[job.u0 + k];
+      // Na een fout woord scoort het (goede) woord erna vaak wat lager door de woordgrens:
+      // daarvoor geldt een mildere drempel (test: onterecht rood van 33% naar 4%).
+      const ok = scores[k] >= (prevErr ? VERIFY_THR_AFTER_ERR : VERIFY_THR);
+      prevErr = !ok;
+      for (let i = u.start; i < u.end; i++) S.status[i] = ok ? 'ok' : 'err';
+      heard.push(u.text);
+    }
+    S.p = S.units[job.u0 + end].end;
+    S.mism = 0;
+    showHeard(heard.join(' '), '');
+    afterProgress();
+    render();
+    prefetchBaseline();
   }
   function updateProcessing() {
     if (!isModel()) return;
@@ -941,6 +1108,7 @@
     try {
       await loadModel();
       if (!S.listening) return; // gebruiker heeft intussen gestopt
+      prefetchBaseline();
       M.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (!S.listening) { stopCapture(); return; }
       M.ctx = new AudioContext();
@@ -993,11 +1161,14 @@
     vadPush(out);
   }
 
-  // Spraakdetectie op energie: een stukje eindigt na een pauze van 0,55 s, of na 8 s op het stilste moment.
-  // Korte stukjes = korte wachttijd: het vorige stukje wordt al herkend terwijl je doorreciteert.
+  // Spraakdetectie op energie: een stukje eindigt na een pauze van 0,6 s (mits er al ≥ 0,4 s spraak in
+  // zit; gewone reciteurs pauzeren vaak tussen losse woorden), na 1,5 s stilte, of na 10 s op het
+  // stilste moment.
+  // Korte stukjes = korte wachttijd: het vorige stukje wordt al gecontroleerd terwijl je doorreciteert.
   const FRAME = 480; // 30 ms bij 16 kHz
-  const PAUSE_MS = 500, MAX_MS = 10000, OVERLAP_FRAMES = 20; // overlap 0,6 s bij knippen zonder pauze
-  function newVad() { return { noise: 0.004, speaking: false, pre: [], seg: [], silent: 0, voiced: 0, rest: new Float32Array(0) }; }
+  const PAUSE_MS = 600, MAX_MS = 10000, OVERLAP_FRAMES = 20; // overlap 0,6 s bij knippen zonder pauze
+  const MIN_VOICED_MS = 400, LONG_GAP_MS = 1500;
+  function newVad() { return { noise: 0.002, speaking: false, pre: [], seg: [], silent: 0, voiced: 0, rest: new Float32Array(0) }; }
   function vadPush(samples) {
     const v = M.vad;
     if (!v) return;
@@ -1009,7 +1180,7 @@
       let e = 0;
       for (let i = 0; i < FRAME; i++) e += f[i] * f[i];
       const rms = Math.sqrt(e / FRAME);
-      const thr = Math.max(v.noise * 3, 0.008);
+      const thr = Math.max(v.noise * 3, 0.004); // ondergrens laag: ook zachte stemmen tellen mee
       const speech = rms > thr;
       const frame = f.slice();
       frame.rms = rms;
@@ -1021,7 +1192,9 @@
       } else {
         v.seg.push(frame);
         if (speech) { v.silent = 0; v.voiced++; } else v.silent++;
-        if (v.silent * 30 >= PAUSE_MS) flushSegment(false);
+        const fresh = (v.voiced - (v.overlapVoiced || 0)) * 30;
+        if (v.silent * 30 >= PAUSE_MS && fresh >= MIN_VOICED_MS) flushSegment(false);
+        else if (v.silent * 30 >= LONG_GAP_MS) { if (fresh >= 250) flushSegment(false); else discardSegment(); } // lang stil: einde, of ruis
         else if (v.seg.length * 30 >= MAX_MS) splitAtQuietest(thr);
       }
     }
@@ -1035,10 +1208,11 @@
     let k = seg.length - 1;
     for (let i = Math.max(1, seg.length - 67); i < seg.length; i++) if (seg[i].rms < seg[k].rms) k = i;
     const rest = seg.slice(Math.max(0, k + 1 - OVERLAP_FRAMES));
-    emitFrames(seg.splice(0, k + 1), v.voiced);
+    emitFrames(seg.splice(0, k + 1), v.voiced, v.afterSplit);
     v.seg = rest;
     v.voiced = rest.filter(f => f.rms > thr).length;
     v.overlapVoiced = v.voiced; // deze spraak zat al in het vorige stukje
+    v.afterSplit = true;        // volgend stukje begint midden in je recitatie
     v.silent = 0;
   }
   function flushSegment(final) {
@@ -1047,44 +1221,54 @@
     v.speaking = false;
     const frames = v.seg.splice(0);
     v.silent = 0;
-    const voiced = v.voiced, fresh = v.voiced - (v.overlapVoiced || 0);
-    v.voiced = 0; v.overlapVoiced = 0;
-    // Restbrokje na knippen met (bijna) alleen de overlap: niets nieuws, en het model verzint er vaak iets bij.
-    if (fresh * 30 < 400) return;
-    emitFrames(frames, voiced);
+    const voiced = v.voiced, fresh = v.voiced - (v.overlapVoiced || 0), afterSplit = v.afterSplit;
+    v.voiced = 0; v.overlapVoiced = 0; v.afterSplit = false;
+    // Restbrokje na knippen met (bijna) alleen de overlap: niets nieuws.
+    if (afterSplit && fresh * 30 < 400) return;
+    emitFrames(frames, voiced, afterSplit);
     if (!final) showHeard('', '');
   }
-  function emitFrames(frames, voiced) {
-    if (voiced * 30 < 300) return; // te kort: geen spraak
+  function discardSegment() {
+    const v = M.vad;
+    v.speaking = false; v.seg = []; v.silent = 0; v.voiced = 0; v.overlapVoiced = 0; v.afterSplit = false;
+  }
+  function emitFrames(frames, voiced, afterSplit) {
+    if (voiced * 30 < 250) return; // te kort: geen spraak
     const audio = new Float32Array(frames.length * FRAME);
     frames.forEach((f, i) => audio.set(f, i * FRAME));
-    M.queue.push(audio);
-    pumpQueue();
+    M.queue.push({ audio, afterSplit: !!afterSplit });
+    if (!M.holdQueue) pumpQueue();
   }
 
-  // Voor testen: audio in blokken door de 16 kHz-omzetting en spraakdetectie halen; geeft de stukjes terug.
+  // Voor testen: audio door de 16 kHz-omzetting en spraakdetectie halen; geeft de stukjes terug
+  // zonder ze te verwerken.
   function vadTest(samples, rate) {
     M.vad = newVad(); M.carry = new Float32Array(0);
     const before = M.queue.length;
+    M.holdQueue = true;
     for (let i = 0; i < samples.length; i += 4096) feed(samples.subarray(i, i + 4096), rate);
     flushSegment(true);
+    M.holdQueue = false;
     M.vad = null;
-    return M.queue.splice(before);
+    return M.queue.splice(before).map(x => x.audio);
   }
 
-  // Voor testen zonder microfoon: een audiobestand door het model halen.
-  async function modelTestUrl(url) {
+  // Voor testen zonder microfoon: audio (of een audiobestand) via de echte weg laten verwerken,
+  // alsof je het net gereciteerd hebt. Wacht tot alle stukjes verwerkt zijn.
+  async function modelTestAudio(src) {
     await loadModel();
-    const buf = await fetch(url).then(r => r.arrayBuffer());
-    const ctx = new OfflineAudioContext(1, 16000 * 60, 16000);
-    const dec = await ctx.decodeAudioData(buf);
-    const audio = dec.getChannelData(0).slice();
-    return new Promise(res => {
-      const prev = M.worker.onmessage;
-      const id = M.nextId++;
-      M.worker.onmessage = e => { if (e.data.type === 'result' && e.data.id === id) { M.worker.onmessage = prev; res(e.data); } else prev(e); };
-      M.worker.postMessage({ type: 'transcribe', id, audio, model: M.model }, [audio.buffer]);
-    });
+    let samples = src;
+    if (typeof src === 'string') {
+      const buf = await fetch(src).then(r => r.arrayBuffer());
+      samples = (await new OfflineAudioContext(1, 16000 * 60, 16000).decodeAudioData(buf)).getChannelData(0).slice();
+    }
+    const t0 = performance.now();
+    const segs = vadTest(samples, 16000);
+    let last = null;
+    for (let i = 0; i < segs.length; i++) M.queue.push({ audio: segs[i], afterSplit: false, done: i === segs.length - 1 ? m => { last = m; } : null });
+    pumpQueue();
+    while (M.queue.length || M.busy) await new Promise(r => setTimeout(r, 50));
+    return { segments: segs.length, ms: Math.round(performance.now() - t0), last };
   }
 
   /* ---------- Audio ---------- */
@@ -1257,7 +1441,7 @@
     const t = isModel();
     $('#langFld').hidden = t;
     $('#srNote').textContent = t
-      ? `Proef: het Koran-spraakmodel van Tarteel draait op je eigen apparaat; je stem verlaat je apparaat niet. De eerste keer wordt het eenmalig gedownload (${settings.engine === 'tarteel-base' ? 'ongeveer 110 MB' : 'ongeveer 65 MB'}, liefst via wifi). De woorden verschijnen per stukje, na een korte pauze.`
+      ? `Proef: het Koran-spraakmodel van Tarteel draait op je eigen apparaat; je stem verlaat je apparaat niet. Het model controleert per stukje (na een korte pauze) welke van de verwachte woorden je zei. De eerste keer wordt het eenmalig gedownload (ongeveer 65 MB, liefst via wifi).`
       : SR ? 'Je stem wordt via de spraakdienst van je browser (Google of Microsoft) omgezet naar tekst.'
         : 'Deze browser ondersteunt de spraakdienst van Google niet. Gebruik Chrome of Edge, of kies hierboven het Tarteel-model.';
     if (!t) modelStatus('');
@@ -1293,7 +1477,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestUrl, vadTest, model: M };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, vadTest, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).
