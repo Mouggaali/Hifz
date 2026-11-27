@@ -7,6 +7,8 @@ env.allowRemoteModels = false;               // alleen het model dat bij de app 
 env.allowLocalModels = true;
 env.localModelPath = new URL('./models/', self.location.href).href;
 env.useBrowserCache = true;                  // na de eerste keer uit de cache van de browser
+// Meer rekenkernen als de pagina dat toestaat (zie de headers in sw.js); laat er één vrij voor de app.
+if (self.crossOriginIsolated) env.backends.onnx.wasm.numThreads = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 2) - 1));
 
 let asr = null;
 let loading = null;
