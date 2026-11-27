@@ -1260,12 +1260,16 @@
         v.seg.push(frame);
         if (speech) { v.silent = 0; v.voiced++; } else v.silent++;
         const fresh = (v.voiced - (v.overlapVoiced || 0)) * 30;
-        if (v.silent * 30 >= PAUSE_MS && fresh >= MIN_VOICED_MS) flushSegment(false);
+        // Na een knip is het restje vaak alleen het staartje van het laatste woord: dat mag de pauze al
+        // afsluiten. Zonder nieuwe spraak het restje weggooien, zodat de volgende ayah een nieuw stuk wordt.
+        const minFresh = v.afterSplit ? 150 : MIN_VOICED_MS;
+        if (v.silent * 30 >= PAUSE_MS && fresh >= minFresh) flushSegment(false);
+        else if (v.silent * 30 >= PAUSE_MS && v.afterSplit) discardSegment();
         else if (v.silent * 30 >= LONG_GAP_MS) { if (fresh >= 250) flushSegment(false); else discardSegment(); } // lang stil: einde, of ruis
         else if (v.seg.length * 30 >= MAX_MS) splitAtQuietest(thr);
         // tussenstand tijdens het reciteren (zie streamPreview)
         if (v.speaking && !M.holdQueue) {
-          if (!speech && v.silent * 30 === SPEC_MS && fresh >= MIN_VOICED_MS) { v.sinceStream = 0; if (M.busy) M.wantSpec = v.segId; else streamPreview(true); }
+          if (!speech && v.silent * 30 === SPEC_MS && fresh >= minFresh) { v.sinceStream = 0; if (M.busy) M.wantSpec = v.segId; else streamPreview(true); }
           else if (++v.sinceStream * 30 >= STREAM_MS * (1 + v.seg.length * 30 / 6000)) { v.sinceStream = 0; if (fresh >= 600) streamPreview(); }
         }
       }
@@ -1296,7 +1300,7 @@
     const voiced = v.voiced, fresh = v.voiced - (v.overlapVoiced || 0), afterSplit = v.afterSplit;
     v.voiced = 0; v.overlapVoiced = 0; v.afterSplit = false;
     // Restbrokje na knippen met (bijna) alleen de overlap: niets nieuws.
-    if (afterSplit && fresh * 30 < 400) return;
+    if (afterSplit && fresh * 30 < 150) return;
     // Al gecontroleerd tijdens de pauze en sindsdien niets meer gezegd? Dan die uitkomst gebruiken.
     if (!M.holdQueue && reusePreview({ segId: v.segId, voiced })) { dlog('flush-hergebruik', v.segId); if (!final) showHeard('', ''); return; }
     dlog('flush-nieuw', v.segId, +(frames.length * 0.03).toFixed(1), M.busy ? 'bezig' : 'vrij');
