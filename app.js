@@ -975,21 +975,21 @@
     return p;
   }
 
-  // Tussenstand tijdens het reciteren: elke STREAM_MS wordt het stuk tot nu toe gecontroleerd, en de
+  // Tussenstand tijdens het reciteren: om de STREAM_MS wordt het stuk tot nu toe gecontroleerd, en de
   // herkende woorden lichten alvast (licht) op. De definitieve beoordeling volgt na je pauze.
   // Alleen als het model niets anders te doen heeft en het apparaat snel genoeg is.
   // Voorlopige eindbeoordeling: zodra je even stil bent (SPEC_MS), wordt het stuk tot nu toe al
   // gecontroleerd. Blijft het stil tot de pauze erkend is en zei je sindsdien niets meer, dan wordt die
   // uitkomst meteen de definitieve: het rekenwerk valt samen met het wachten op je pauze.
-  const STREAM_MS = 1500, SPEC_MS = 270;
+  const STREAM_MS = 2500, SPEC_MS = 270; // tussenstand niet te vaak: de controle na je pauze gaat voor
   function streamPreview(speculative) {
     const v = M.vad;
     if (!v || !v.speaking || M.busy || M.queue.length || M.state !== 'ready') return;
     if (!S.words.length || S.finished || S.p >= S.words.length || M.carry2) return;
     const recent = M.stats.slice(-5);
     if (!speculative && recent.length && recent.reduce((t, x) => t + x.ms, 0) / recent.length > 2500) return; // te traag apparaat
-    // het stuk tot nu toe, zonder de stilte aan het eind
-    const frames = v.seg.slice(0, v.seg.length - v.silent);
+    // het stuk tot nu toe, inclusief de staart: het wegstervende einde van een woord (madd) hoort erbij
+    const frames = v.seg;
     const audio = new Float32Array(frames.length * FRAME);
     frames.forEach((f, i) => audio.set(f, i * FRAME));
     const u0 = S.words[S.p].unit;
