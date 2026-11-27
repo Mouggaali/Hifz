@@ -889,11 +889,12 @@
   function isModel() { return Object.prototype.hasOwnProperty.call(MODELS, settings.engine); }
   const curModel = () => (MODELS[settings.engine] || MODELS.tarteel).name;
   const curLabel = () => (MODELS[settings.engine] || MODELS.tarteel).label;
+  const dlog = (...a) => { if (M.debug) M.log.push([Math.round(performance.now()), ...a]); };
   const M = {
     worker: null, state: 'idle', model: null, // state: idle | loading | ready | error
     files: {}, waiters: [], queue: [], busy: false, nextId: 1,
     stream: null, ctx: null, node: null, sink: null, starting: false,
-    vad: null, carry: new Float32Array(0), stats: []
+    vad: null, carry: new Float32Array(0), stats: [], debug: false, log: []
   };
 
   function modelStatus(msg, kind) {
@@ -932,6 +933,7 @@
       } else if (m.type === 'verified') {
         M.busy = false;
         const job = M.job; M.job = null;
+        dlog('klaar', job && (job.promote ? 'promoted' : job.preview ? 'preview' : 'final'), m.ms);
         try {
           if (m.error) toast('Herkenning mislukt: ' + m.error, 'warn');
           else if (job && job.preview && job.promote) applyVerify(job, m.scores, m.base, m.eot); // werd de definitieve
@@ -995,6 +997,7 @@
     const units = S.units.slice(u0, u0 + n).map(u => u.text);
     const context = v.afterSplit && u0 > 0 ? S.units[u0 - 1].text : '';
     M.job = { u0, n, secs: audio.length / 16000, preview: true, segId: v.segId, voicedAt: v.voiced, audio: audio.slice() };
+    dlog(speculative ? 'spec-start' : 'tussen-start', v.segId, +(audio.length / 16000).toFixed(1));
     M.busy = true;
     M.worker.postMessage({ type: 'verify', id: M.nextId++, audio, units, context, model: M.model }, [audio.buffer]);
   }
@@ -1051,6 +1054,7 @@
     const units = S.units.slice(u0, u0 + n).map(u => u.text);
     const context = seg.afterSplit && u0 > 0 ? S.units[u0 - 1].text : '';
     M.job = { u0, n, secs, done: seg.done, audio: seg.audio.slice() }; // kopie: het origineel gaat naar de worker
+    dlog('final-start', +secs.toFixed(1));
     M.busy = true;
     M.worker.postMessage({ type: 'verify', id: M.nextId++, audio: seg.audio, units, context, model: M.model }, [seg.audio.buffer]);
     updateProcessing();
@@ -1294,7 +1298,8 @@
     // Restbrokje na knippen met (bijna) alleen de overlap: niets nieuws.
     if (afterSplit && fresh * 30 < 400) return;
     // Al gecontroleerd tijdens de pauze en sindsdien niets meer gezegd? Dan die uitkomst gebruiken.
-    if (!M.holdQueue && reusePreview({ segId: v.segId, voiced })) { if (!final) showHeard('', ''); return; }
+    if (!M.holdQueue && reusePreview({ segId: v.segId, voiced })) { dlog('flush-hergebruik', v.segId); if (!final) showHeard('', ''); return; }
+    dlog('flush-nieuw', v.segId, +(frames.length * 0.03).toFixed(1), M.busy ? 'bezig' : 'vrij');
     emitFrames(frames, voiced, afterSplit);
     if (!final) showHeard('', '');
   }
