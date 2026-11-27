@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hifz-trainer</title>
+<meta name="description" content="Memoriseer de Koran: reciteer uit je hoofd terwijl de app meeluistert.">
+<meta name="theme-color" content="#0f6b55">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Hifz">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">حفظ</span>
+    <div>
+      <h1>Hifz-trainer</h1>
+      <p>Reciteer uit je hoofd, de app luistert mee</p>
+    </div>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- Instellingen -->
+  <aside class="panel side" aria-label="Instellingen">
+    <h2>Wat wil je oefenen?</h2>
+    <label class="fld"><span>Surah</span><select id="surahSel"></select></label>
+    <div class="two">
+      <label class="fld"><span>Van ayah</span><input type="number" id="fromAyah" min="1" value="1"></label>
+      <label class="fld"><span>Tot en met</span><input type="number" id="toAyah" min="1" value="7"></label>
+    </div>
+    <button id="loadBtn" class="btn primary wide" type="button">Laden</button>
+    <div class="two btns">
+      <button id="learnBtn" class="btn" type="button" title="Leer deze ayat met vaste stappen: luisteren, meelezen, hints, uit je hoofd">Stap voor stap leren</button>
+      <button id="knownBtn" class="btn" type="button" title="Zet deze ayat in je herhaalschema zonder ze opnieuw te leren">Ken ik al</button>
+    </div>
+
+    <div class="fld">
+      <span>Tekst</span>
+      <div class="seg" id="visSeg" role="radiogroup" aria-label="Zichtbaarheid van de tekst">
+        <button type="button" data-v="visible">Zichtbaar</button>
+        <button type="button" data-v="hints">Eerste woord</button>
+        <button type="button" data-v="hidden">Verborgen</button>
+      </div>
+    </div>
+
+    <h3>Luisteren</h3>
+    <label class="fld"><span>Reciteur</span>
+      <select id="reciter">
+        <option value="ar.alafasy">Mishary Alafasy</option>
+        <option value="ar.husary">Mahmoud Khalil Al-Husary</option>
+        <option value="ar.minshawi">Mohamed Siddiq Al-Minshawi</option>
+      </select>
+    </label>
+    <div class="two">
+      <label class="fld"><span>Herhaal per ayah</span>
+        <select id="repeat">
+          <option value="1">1×</option><option value="3">3×</option><option value="5">5×</option>
+          <option value="10">10×</option><option value="0">Oneindig</option>
+        </select>
+      </label>
+      <label class="fld"><span>Snelheid</span>
+        <select id="speed">
+          <option value="0.75">0,75×</option><option value="1">1×</option><option value="1.25">1,25×</option>
+        </select>
+      </label>
+    </div>
+    <label class="chk"><input type="checkbox" id="loop"> Hele reeks blijven herhalen</label>
+
+    <h3>Herkenning</h3>
+    <label class="fld"><span>Spraakherkenning</span>
+      <select id="lang">
+        <option value="ar-SA">Arabisch (Saoedi-Arabië)</option>
+        <option value="ar-EG">Arabisch (Egypte)</option>
+        <option value="ar-AE">Arabisch (VAE)</option>
+        <option value="ar-MA">Arabisch (Marokko)</option>
+      </select>
+    </label>
+    <p class="note" id="srNote"></p>
+  </aside>
+
+  <!-- Mushaf -->
+  <section class="mushaf-wrap" aria-live="off">
+    <div class="guide" id="guide" hidden>
+      <div class="g-top">
+        <span class="g-step" id="gStep"></span>
+        <span class="g-btns">
+          <button type="button" class="btn sm" id="gSkip">Overslaan</button>
+          <button type="button" class="btn sm" id="gStop">Stoppen</button>
+        </span>
+      </div>
+      <div class="g-title" id="gTitle" aria-live="polite"></div>
+      <div class="g-hint" id="gHint"></div>
+      <div class="bar"><i id="gBar"></i></div>
+    </div>
+    <div class="mushaf-head">
+      <div>
+        <div class="surah-ar" id="surahAr" lang="ar" dir="rtl"></div>
+        <div class="surah-meta" id="surahMeta"></div>
+      </div>
+      <ul class="legend">
+        <li><i class="dot ok"></i>Goed</li>
+        <li><i class="dot err"></i>Fout of overgeslagen</li>
+        <li><i class="dot hint"></i>Hint</li>
+      </ul>
+    </div>
+    <div id="mushaf" class="mushaf" dir="rtl" lang="ar"></div>
+    <div class="heard" id="heard" dir="rtl" lang="ar"><span class="ph" dir="ltr">Wat de app hoort verschijnt hier.</span></div>
+  </section>
+
+  <!-- Voortgang -->
+  <aside class="panel side" aria-label="Voortgang">
+    <section class="plan">
+      <div class="plan-h"><h2>Vandaag</h2><button type="button" class="link" id="planEdit">Plan aanpassen</button></div>
+      <h4>Nieuw leren</h4>
+      <div id="planNew"></div>
+      <h4>Recent geleerd herhalen</h4>
+      <ul id="planSabqi" class="plan-list"></ul>
+      <h4>Oude stof herhalen</h4>
+      <ul id="planManzil" class="plan-list"></ul>
+      <p class="note" id="planTotal"></p>
+    </section>
+    <h3>Voortgang</h3>
+    <div class="goal">
+      <svg viewBox="0 0 120 120" class="ring" aria-hidden="true">
+        <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
+        <circle class="ring-fg" id="ringFg" cx="60" cy="60" r="52"></circle>
+      </svg>
+      <div class="ring-label"><strong id="goalNum">0</strong><span id="goalOf">van 10 ayat</span></div>
+    </div>
+    <div class="kpis">
+      <div><strong id="streak">0</strong><span>dagen op rij</span></div>
+      <div><strong id="acc">–</strong><span>nauwkeurig vandaag</span></div>
+    </div>
+    <div class="surah-prog">
+      <div class="lbl"><span id="spName">Surah</span><span id="spVal">0/0</span></div>
+      <div class="bar"><i id="spBar"></i></div>
+      <p class="note">Ayat die je foutloos hebt opgezegd met verborgen tekst.</p>
+    </div>
+    <h3>Om te herhalen</h3>
+    <ul id="weak" class="weak"></ul>
+    <label class="fld"><span>Dagdoel (ayat)</span><input type="number" id="goal" min="1" max="1000" value="10"></label>
+    <section class="backup">
+      <h3>Back-up</h3>
+      <p class="note" id="bkInfo"></p>
+      <div class="two bk-btns">
+        <button id="bkSave" class="btn" type="button" title="Sla je plan, schema en statistieken op als bestand">Downloaden</button>
+        <button id="bkLoad" class="btn" type="button" title="Zet een back-up-bestand terug (wordt samengevoegd met je huidige voortgang)">Terugzetten</button>
+      </div>
+      <input type="file" id="bkFile" accept=".json,application/json" hidden>
+    </section>
+  </aside>
+</main>
+
+<nav class="dock" aria-label="Bediening">
+  <button class="dk" id="playBtn" type="button" title="Afspelen (P)">
+    <svg viewBox="0 0 24 24" class="i-play"><path d="M8 5v14l11-7z"/></svg>
+    <svg viewBox="0 0 24 24" class="i-pause"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+    <span id="playLbl">Luister</span>
+  </button>
+  <button class="mic" id="micBtn" type="button" title="Reciteren (spatiebalk)">
+    <svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z"/></svg>
+  </button>
+  <button class="dk" id="hintBtn" type="button" title="Hint: toon het volgende woord (H)">
+    <svg viewBox="0 0 24 24"><path d="M9 21h6v-1H9v1zm3-19a7 7 0 0 0-4 12.74V17h8v-2.26A7 7 0 0 0 12 2z"/></svg>
+    <span>Hint</span>
+  </button>
+  <button class="dk" id="resetBtn" type="button" title="Opnieuw beginnen">
+    <svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg>
+    <span>Opnieuw</span>
+  </button>
+  <div class="mic-lbl" id="micLbl">Tik op de microfoon en reciteer</div>
+</nav>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<dialog id="summary">
+  <h2 id="sumTitle">Reeks afgerond</h2>
+  <div class="sum-kpis" id="sumKpis"></div>
+  <ul class="sum-list" id="sumList"></ul>
+  <div class="sum-actions" id="sumActions"></div>
+</dialog>
+
+<dialog id="planDlg">
+  <h2>Mijn hifz-plan</h2>
+  <p class="note">Elke dag leer je een paar nieuwe ayat. De app plant zelf wanneer je ze herhaalt: ayat met fouten komen snel terug, foutloze ayat steeds later.</p>
+  <label class="fld"><span>Beginnen bij surah</span><select id="planSurah"></select></label>
+  <div class="two">
+    <label class="fld"><span>Vanaf ayah</span><input type="number" id="planAyah" min="1" value="1"></label>
+    <label class="fld"><span>Nieuwe ayat per dag</span><input type="number" id="planPer" min="1" max="20" value="3"></label>
+  </div>
+  <label class="fld"><span>Als de surah af is, verder met</span>
+    <select id="planDir">
+      <option value="up">de volgende surah (bijv. 2 → 3 → 4)</option>
+      <option value="down">de vorige surah (bijv. 114 → 113 → 112)</option>
+    </select>
+  </label>
+  <div class="sum-actions">
+    <button class="btn" id="planCancel" type="button">Annuleren</button>
+    <button class="btn primary" id="planSave" type="button">Opslaan</button>
+  </div>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

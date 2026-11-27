@@ -1,0 +1,17 @@
+{
+  "name": "Hifz-trainer",
+  "short_name": "Hifz",
+  "description": "Memoriseer de Koran: reciteer uit je hoofd terwijl de app meeluistert, met herhaalschema en leermodus.",
+  "lang": "nl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5f1e8",
+  "theme_color": "#0f6b55",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
