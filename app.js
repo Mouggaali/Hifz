@@ -1260,5 +1260,12 @@
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('sw.js').catch(() => { /* app werkt ook zonder */ });
+    // De eerste keer neemt de service worker pas na laden de controle over; één keer herladen
+    // maakt de pagina "cross-origin isolated", zodat het spraakmodel meerdere kernen kan gebruiken.
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      let done = false;
+      try { done = sessionStorage.getItem('hifz:isoReload') === '1'; sessionStorage.setItem('hifz:isoReload', '1'); } catch { done = true; }
+      if (!window.crossOriginIsolated && !done && !S.listening && !play.on) location.reload();
+    });
   }
 })();

@@ -1,6 +1,17 @@
 // Service worker: maakt de app installeerbaar en laat de tekst ook zonder internet werken.
 // Verhoog VERSION bij elke wijziging aan de app-bestanden.
-const VERSION = 'hifz-v2';
+const VERSION = 'hifz-v3';
+
+// Met deze twee headers is de pagina "cross-origin isolated": dan mag het spraakmodel meerdere
+// processorkernen gebruiken (veel sneller). 'credentialless' laat lettertypen, audio en de
+// Koran-API gewoon laden. Browsers die dit niet kennen, negeren het.
+function isolate(res) {
+  if (!res || res.type === 'opaque' || res.status === 0) return res;
+  const h = new Headers(res.headers);
+  h.set('Cross-Origin-Opener-Policy', 'same-origin');
+  h.set('Cross-Origin-Embedder-Policy', 'credentialless');
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'asr-worker.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 const DATA = 'hifz-data';   // Koran-tekst van api.alquran.cloud
 const FONTS = 'hifz-fonts'; // Google Fonts
@@ -29,8 +40,8 @@ self.addEventListener('fetch', e => {
   if (url.origin === location.origin) {
     e.respondWith(
       fetch(req)
-        .then(res => { if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); } return res; })
-        .catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('index.html')))
+        .then(res => { if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); } return isolate(res); })
+        .catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('index.html')).then(isolate))
     );
     return;
   }
