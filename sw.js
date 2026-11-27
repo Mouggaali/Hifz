@@ -1,7 +1,7 @@
 // Service worker: maakt de app installeerbaar en laat de tekst ook zonder internet werken.
 // Verhoog VERSION bij elke wijziging aan de app-bestanden.
-const VERSION = 'hifz-v1';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+const VERSION = 'hifz-v2';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'asr-worker.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 const DATA = 'hifz-data';   // Koran-tekst van api.alquran.cloud
 const FONTS = 'hifz-fonts'; // Google Fonts
 
@@ -21,6 +21,9 @@ self.addEventListener('fetch', e => {
   const req = e.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
+
+  // Modelbestanden (tientallen MB) bewaart de modelbibliotheek zelf al; niet dubbel opslaan.
+  if (url.origin === location.origin && url.pathname.includes('/models/')) return;
 
   // App-bestanden: eerst het netwerk (zodat updates meteen binnenkomen), anders uit de cache.
   if (url.origin === location.origin) {

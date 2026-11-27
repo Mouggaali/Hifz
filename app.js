@@ -97,7 +97,7 @@
 
   /* ---------- Toestand ---------- */
   const settings = Object.assign(
-    { surah: 1, from: 1, to: 7, vis: 'visible', reciter: 'ar.alafasy', repeat: '1', speed: '1', loop: false, lang: 'ar-SA', goal: 10 },
+    { surah: 1, from: 1, to: 7, vis: 'visible', reciter: 'ar.alafasy', repeat: '1', speed: '1', loop: false, lang: 'ar-SA', goal: 10, engine: 'google' },
     store.get('hifz:settings', {})
   );
   const saveSettings = () => store.set('hifz:settings', settings);
@@ -249,11 +249,17 @@
     const h = $('#heard');
     h.innerHTML = '';
     if (!heardFinal && !interim) {
-      h.innerHTML = '<span class="ph" dir="ltr">' + (S.listening ? 'Ik luister… begin met reciteren.' : 'Wat de app hoort verschijnt hier.') + '</span>';
-      return;
+      const loadingModel = settings.engine === 'tarteel' && M.state === 'loading';
+      const msg = !S.listening ? 'Wat de app hoort verschijnt hier.'
+        : loadingModel ? ($('#modelStatus').textContent || 'Tarteel-model laden…') + ' Even geduld, daarna kun je beginnen.'
+        : 'Ik luister… begin met reciteren.';
+      h.innerHTML = '<span class="ph" dir="ltr"></span>';
+      h.firstChild.textContent = msg;
+    } else {
+      h.appendChild(document.createTextNode(heardFinal + ' '));
+      if (interim) { const s = document.createElement('span'); s.className = 'int'; s.textContent = interim; h.appendChild(s); }
     }
-    h.appendChild(document.createTextNode(heardFinal + ' '));
-    if (interim) { const s = document.createElement('span'); s.className = 'int'; s.textContent = interim; h.appendChild(s); }
+    updateProcessing();
   }
 
   function commit(t) {
@@ -772,7 +778,8 @@
   let rec = null, nextFinal = 0;
 
   function startListening() {
-    if (!SR) { toast('Spraakherkenning werkt in deze browser niet. Gebruik Google Chrome of Microsoft Edge.', 'warn'); return; }
+    if (settings.engine === 'tarteel') { startModelListening(); return; }
+    if (!SR) { toast('Spraakherkenning van Google werkt in deze browser niet. Gebruik Chrome of Edge, of kies bij Herkenning het Tarteel-model.', 'warn'); return; }
     if (!S.words.length) return;
     if (S.finished) reset();
     stopAudio();
@@ -810,7 +817,235 @@
   function stopListening() {
     S.listening = false;
     if (rec) { try { rec.stop(); } catch { /* niets */ } }
+    stopCapture();
     updateDock();
+  }
+
+  /* ---------- Tarteel-model (proef): herkenning op je eigen apparaat ---------- */
+  // Het model (whisper-base-ar-quran van Tarteel, Apache-2.0) draait in asr-worker.js.
+  // Hier: microfoon opnemen, omzetten naar 16 kHz, knippen bij pauzes en de stukjes laten herkennen.
+  const M = {
+    worker: null, state: 'idle', // idle | loading | ready | error
+    files: {}, waiters: [], queue: [], busy: false, nextId: 1,
+    stream: null, ctx: null, node: null, sink: null, starting: false,
+    vad: null, carry: new Float32Array(0), stats: []
+  };
+
+  function modelStatus(msg, kind) {
+    const el = $('#modelStatus');
+    el.textContent = msg || '';
+    el.className = 'note' + (kind ? ' ' + kind : '');
+  }
+
+  function ensureWorker() {
+    if (M.worker) return;
+    M.worker = new Worker('asr-worker.js', { type: 'module' });
+    M.worker.onmessage = e => {
+      const m = e.data;
+      if (m.type === 'progress') {
+        const p = m.p;
+        if (p.file && p.total) M.files[p.file] = { loaded: p.loaded || 0, total: p.total };
+        if (p.status === 'done' && p.file && M.files[p.file]) M.files[p.file].loaded = M.files[p.file].total;
+        const f = Object.values(M.files);
+        const tot = f.reduce((t, x) => t + x.total, 0), got = f.reduce((t, x) => t + x.loaded, 0);
+        if (tot > 2e6) {
+          const msg = `Tarteel-model downloaden… ${Math.round(100 * got / tot)}% (${Math.round(got / 1e6)} van ${Math.round(tot / 1e6)} MB)`;
+          modelStatus(msg);
+          if (S.listening) showHeard('', '');
+        }
+      } else if (m.type === 'ready') {
+        M.state = 'ready';
+        modelStatus('Tarteel-model staat klaar op dit apparaat ✓', 'ok');
+        M.waiters.splice(0).forEach(w => w.ok());
+      } else if (m.type === 'error') {
+        M.state = 'error';
+        modelStatus('Het model kon niet geladen worden: ' + m.message, 'warn');
+        M.waiters.splice(0).forEach(w => w.fail(new Error(m.message)));
+      } else if (m.type === 'result') {
+        M.busy = false;
+        if (m.error) toast('Herkenning mislukt: ' + m.error, 'warn');
+        else {
+          M.stats.push({ secs: m.secs, ms: m.ms });
+          if (M.stats.length > 20) M.stats.shift();
+          if (m.text.trim()) commit(m.text);
+          else showHeard('', '');
+        }
+        pumpQueue();
+      }
+    };
+    M.worker.onerror = e => {
+      M.state = 'error';
+      modelStatus('De achtergrondtaak voor het model is mislukt' + (e.message ? ': ' + e.message : '.'), 'warn');
+      M.waiters.splice(0).forEach(w => w.fail(new Error('worker')));
+    };
+  }
+
+  function loadModel() {
+    if (M.state === 'ready') return Promise.resolve();
+    ensureWorker();
+    const p = new Promise((ok, fail) => M.waiters.push({ ok, fail }));
+    if (M.state !== 'loading') {
+      M.state = 'loading';
+      M.files = {};
+      modelStatus('Tarteel-model laden…');
+      M.worker.postMessage({ type: 'load' });
+    }
+    return p;
+  }
+
+  function pumpQueue() {
+    if (M.busy || !M.queue.length || M.state !== 'ready') { updateProcessing(); return; }
+    const audio = M.queue.shift();
+    M.busy = true;
+    M.worker.postMessage({ type: 'transcribe', id: M.nextId++, audio }, [audio.buffer]);
+    updateProcessing();
+  }
+  function updateProcessing() {
+    if (settings.engine !== 'tarteel') return;
+    const n = M.queue.length + (M.busy ? 1 : 0);
+    const h = $('#heard');
+    let tag = h.querySelector ? h.querySelector('.proc') : null;
+    if (!n) { if (tag) tag.remove(); return; }
+    if (!tag) { tag = document.createElement('span'); tag.className = 'proc'; tag.dir = 'ltr'; h.appendChild(tag); }
+    tag.textContent = n > 1 ? `bezig met herkennen… (${n} stukjes)` : 'bezig met herkennen…';
+  }
+
+  // Opname-processor: geeft blokken ruwe microfoonsamples door aan de app.
+  const WORKLET = `class Grab extends AudioWorkletProcessor{constructor(){super();this.b=new Float32Array(4096);this.n=0}
+  process(i){const c=i[0]&&i[0][0];if(c){for(let k=0;k<c.length;k++){this.b[this.n++]=c[k];if(this.n===4096){this.port.postMessage(this.b.slice());this.n=0}}}return true}}
+  registerProcessor('grab',Grab);`;
+
+  async function startModelListening() {
+    if (!S.words.length || M.starting) return;
+    if (!navigator.mediaDevices || !window.AudioWorkletNode) { toast('Deze browser kan geen geluid opnemen.', 'warn'); return; }
+    if (S.finished) reset();
+    stopAudio();
+    S.listening = true;
+    updateDock();
+    showHeard('', '');
+    M.starting = true;
+    try {
+      await loadModel();
+      if (!S.listening) return; // gebruiker heeft intussen gestopt
+      M.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (!S.listening) { stopCapture(); return; }
+      M.ctx = new AudioContext();
+      const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
+      await M.ctx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      const src = M.ctx.createMediaStreamSource(M.stream);
+      M.node = new AudioWorkletNode(M.ctx, 'grab');
+      M.sink = M.ctx.createGain();
+      M.sink.gain.value = 0; // niets hoorbaar terugspelen
+      src.connect(M.node); M.node.connect(M.sink); M.sink.connect(M.ctx.destination);
+      M.vad = newVad();
+      M.carry = new Float32Array(0);
+      M.node.port.onmessage = e => feed(e.data, M.ctx.sampleRate);
+      lastScrolled = -1;
+      render();
+    } catch (err) {
+      stopListening();
+      if (err && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) toast('Geen toegang tot de microfoon. Sta de microfoon toe in je browser.', 'warn');
+      else if (M.state === 'error') toast('Het Tarteel-model kon niet geladen worden. Probeer het later opnieuw of kies Google.', 'warn');
+      else toast('Opnemen lukt niet: ' + ((err && err.message) || err), 'warn');
+    } finally {
+      M.starting = false;
+    }
+  }
+
+  function stopCapture() {
+    if (M.vad && M.vad.speaking) flushSegment(true);
+    if (M.node) { M.node.port.onmessage = null; try { M.node.disconnect(); } catch { /* niets */ } }
+    if (M.stream) M.stream.getTracks().forEach(t => t.stop());
+    if (M.ctx) M.ctx.close().catch(() => {});
+    M.node = M.stream = M.ctx = M.sink = null;
+    M.vad = null;
+  }
+
+  // Omzetten naar 16 kHz door te middelen over elk blokje (werkt ook als een eenvoudig filter).
+  function feed(block, rate) {
+    const ratio = rate / 16000;
+    const data = new Float32Array(M.carry.length + block.length);
+    data.set(M.carry); data.set(block, M.carry.length);
+    const outLen = Math.floor(data.length / ratio);
+    const out = new Float32Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const a = Math.floor(i * ratio), b = Math.max(a + 1, Math.floor((i + 1) * ratio));
+      let s = 0;
+      for (let k = a; k < b; k++) s += data[k];
+      out[i] = s / (b - a);
+    }
+    M.carry = data.slice(Math.floor(outLen * ratio));
+    vadPush(out);
+  }
+
+  // Spraakdetectie op energie: een stukje eindigt na een pauze van 0,7 s, of na 14 s.
+  const FRAME = 480; // 30 ms bij 16 kHz
+  function newVad() { return { noise: 0.004, speaking: false, pre: [], seg: [], silent: 0, voiced: 0, rest: new Float32Array(0) }; }
+  function vadPush(samples) {
+    const v = M.vad;
+    if (!v) return;
+    const all = new Float32Array(v.rest.length + samples.length);
+    all.set(v.rest); all.set(samples, v.rest.length);
+    let off = 0;
+    for (; off + FRAME <= all.length; off += FRAME) {
+      const f = all.subarray(off, off + FRAME);
+      let e = 0;
+      for (let i = 0; i < FRAME; i++) e += f[i] * f[i];
+      const rms = Math.sqrt(e / FRAME);
+      const speech = rms > Math.max(v.noise * 3, 0.008);
+      const frame = f.slice();
+      if (!v.speaking) {
+        v.noise = Math.max(0.001, v.noise * 0.95 + rms * 0.05);
+        v.pre.push(frame);
+        if (v.pre.length > 10) v.pre.shift();
+        if (speech) { v.speaking = true; v.seg = v.pre.splice(0); v.silent = 0; v.voiced = 1; }
+      } else {
+        v.seg.push(frame);
+        if (speech) { v.silent = 0; v.voiced++; } else v.silent++;
+        if (v.silent * 30 >= 700 || v.seg.length * 30 >= 14000) flushSegment(false);
+      }
+    }
+    v.rest = all.slice(off);
+  }
+  function flushSegment(final) {
+    const v = M.vad;
+    if (!v || !v.speaking) return;
+    v.speaking = false;
+    const frames = v.seg.splice(0);
+    v.silent = 0;
+    if (v.voiced * 30 < 300) { v.voiced = 0; return; } // te kort: geen spraak
+    v.voiced = 0;
+    const audio = new Float32Array(frames.length * FRAME);
+    frames.forEach((f, i) => audio.set(f, i * FRAME));
+    M.queue.push(audio);
+    pumpQueue();
+    if (!final) showHeard('', '');
+  }
+
+  // Voor testen: audio in blokken door de 16 kHz-omzetting en spraakdetectie halen; geeft de stukjes terug.
+  function vadTest(samples, rate) {
+    M.vad = newVad(); M.carry = new Float32Array(0);
+    const before = M.queue.length;
+    for (let i = 0; i < samples.length; i += 4096) feed(samples.subarray(i, i + 4096), rate);
+    flushSegment(true);
+    M.vad = null;
+    return M.queue.splice(before);
+  }
+
+  // Voor testen zonder microfoon: een audiobestand door het model halen.
+  async function modelTestUrl(url) {
+    await loadModel();
+    const buf = await fetch(url).then(r => r.arrayBuffer());
+    const ctx = new OfflineAudioContext(1, 16000 * 60, 16000);
+    const dec = await ctx.decodeAudioData(buf);
+    const audio = dec.getChannelData(0).slice();
+    return new Promise(res => {
+      const prev = M.worker.onmessage;
+      const id = M.nextId++;
+      M.worker.onmessage = e => { if (e.data.type === 'result' && e.data.id === id) { M.worker.onmessage = prev; res(e.data); } else prev(e); };
+      M.worker.postMessage({ type: 'transcribe', id, audio }, [audio.buffer]);
+    });
   }
 
   /* ---------- Audio ---------- */
@@ -916,15 +1151,21 @@
     $('#loadBtn').addEventListener('click', () => loadRange(+$('#surahSel').value, +$('#fromAyah').value, +$('#toAyah').value));
     for (const id of ['#fromAyah', '#toAyah']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('#loadBtn').click(); });
     document.querySelectorAll('#visSeg button').forEach(b => b.addEventListener('click', () => setVis(b.dataset.v)));
-    for (const k of ['reciter', 'repeat', 'speed', 'lang']) {
+    for (const k of ['reciter', 'repeat', 'speed', 'lang', 'engine']) {
       $('#' + k).value = settings[k];
       $('#' + k).addEventListener('change', e => {
+        const wasListening = S.listening;
+        if (k === 'engine' || k === 'lang') stopListening();
         settings[k] = e.target.value; saveSettings();
         if (k === 'speed') audio.playbackRate = +settings.speed;
         if (k === 'reciter' && play.on) playCurrent();
-        if (k === 'lang' && S.listening) startListening();
+        if (k === 'engine') updateEngineUi();
+        if (k === 'engine' && settings.engine === 'tarteel') loadModel().catch(() => {});
+        if ((k === 'lang' || k === 'engine') && wasListening) startListening();
       });
     }
+    updateEngineUi();
+    if (settings.engine === 'tarteel') loadModel().catch(() => {});
     $('#loop').checked = !!settings.loop;
     $('#loop').addEventListener('change', e => { settings.loop = e.target.checked; saveSettings(); });
     $('#goal').value = settings.goal;
@@ -971,9 +1212,19 @@
       else if (e.key === 'p' || e.key === 'P') $('#playBtn').click();
     });
 
-    $('#srNote').textContent = SR
-      ? 'Je stem wordt via de spraakdienst van je browser (Google of Microsoft) omgezet naar tekst.'
-      : 'Deze browser ondersteunt geen spraakherkenning. Open de app in Google Chrome of Microsoft Edge.';
+  }
+
+  function updateEngineUi() {
+    const t = settings.engine === 'tarteel';
+    $('#langFld').hidden = t;
+    $('#srNote').textContent = t
+      ? 'Proef: het Koran-spraakmodel van Tarteel draait op je eigen apparaat. Je stem verlaat je apparaat niet. De eerste keer wordt het model eenmalig gedownload (ongeveer 110 MB, liefst via wifi). Herkenning gebeurt per stukje, na een korte pauze.'
+      : SR ? 'Je stem wordt via de spraakdienst van je browser (Google of Microsoft) omgezet naar tekst.'
+        : 'Deze browser ondersteunt de spraakdienst van Google niet. Gebruik Chrome of Edge, of kies hierboven het Tarteel-model.';
+    if (!t) modelStatus('');
+    else if (M.state === 'ready') modelStatus('Tarteel-model staat klaar op dit apparaat ✓', 'ok');
+    const banner = document.querySelector('.banner');
+    if (banner) banner.hidden = t;
   }
 
   async function init() {
@@ -981,7 +1232,8 @@
     if (!SR) {
       const b = document.createElement('div');
       b.className = 'banner';
-      b.textContent = 'Deze browser kan niet naar je recitatie luisteren. Open de app in Google Chrome of Microsoft Edge (dubbelklik op "Start Hifz-trainer").';
+      b.textContent = 'Deze browser kan de spraakdienst van Google niet gebruiken. Open de app in Chrome of Edge, of kies links bij Herkenning het Tarteel-model.';
+      b.hidden = settings.engine === 'tarteel';
       document.body.prepend(b);
     }
     setVis(settings.vis);
@@ -1002,7 +1254,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestUrl, vadTest, model: M };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).
