@@ -934,6 +934,7 @@
         const job = M.job; M.job = null;
         try {
           if (m.error) toast('Herkenning mislukt: ' + m.error, 'warn');
+          else if (job && job.preview && job.promote) applyVerify(job, m.scores, m.base, m.eot); // werd de definitieve
           else if (job && job.preview) applyPreview(job, m.scores, m.base, m.eot);
           else if (job) {
             M.stats.push({ secs: job.secs, ms: m.ms });
@@ -971,25 +972,42 @@
   // Tussenstand tijdens het reciteren: elke STREAM_MS wordt het stuk tot nu toe gecontroleerd, en de
   // herkende woorden lichten alvast (licht) op. De definitieve beoordeling volgt na je pauze.
   // Alleen als het model niets anders te doen heeft en het apparaat snel genoeg is.
-  const STREAM_MS = 1500;
-  function streamPreview() {
+  // Voorlopige eindbeoordeling: zodra je even stil bent (SPEC_MS), wordt het stuk tot nu toe al
+  // gecontroleerd. Blijft het stil tot de pauze erkend is en zei je sindsdien niets meer, dan wordt die
+  // uitkomst meteen de definitieve: het rekenwerk valt samen met het wachten op je pauze.
+  const STREAM_MS = 1500, SPEC_MS = 270;
+  function streamPreview(speculative) {
     const v = M.vad;
     if (!v || !v.speaking || M.busy || M.queue.length || M.state !== 'ready') return;
     if (!S.words.length || S.finished || S.p >= S.words.length || M.carry2) return;
     const recent = M.stats.slice(-5);
-    if (recent.length && recent.reduce((t, x) => t + x.ms, 0) / recent.length > 2500) return; // te traag apparaat
-    const frames = v.seg;
+    if (!speculative && recent.length && recent.reduce((t, x) => t + x.ms, 0) / recent.length > 2500) return; // te traag apparaat
+    // het stuk tot nu toe, zonder de stilte aan het eind
+    const frames = v.seg.slice(0, v.seg.length - v.silent);
     const audio = new Float32Array(frames.length * FRAME);
     frames.forEach((f, i) => audio.set(f, i * FRAME));
     const u0 = S.words[S.p].unit;
-    const n = Math.min(S.units.length - u0, Math.ceil(audio.length / 16000 * 3) + 4, 45);
+    const n = Math.min(S.units.length - u0, Math.ceil(audio.length / 16000 * 3) + 6, 45);
     const units = S.units.slice(u0, u0 + n).map(u => u.text);
     const context = v.afterSplit && u0 > 0 ? S.units[u0 - 1].text : '';
-    M.job = { u0, n, secs: audio.length / 16000, preview: true };
+    M.job = { u0, n, secs: audio.length / 16000, preview: true, segId: v.segId, voicedAt: v.voiced, audio: audio.slice() };
     M.busy = true;
     M.worker.postMessage({ type: 'verify', id: M.nextId++, audio, units, context, model: M.model }, [audio.buffer]);
   }
+  // Bij het afsluiten van een stukje: is er al een (lopende of klare) controle van precies dit stuk?
+  // Dan die gebruiken in plaats van opnieuw te rekenen.
+  function reusePreview(v) {
+    if (M.job && M.job.preview && M.job.segId === v.segId && M.job.voicedAt === v.voiced) { M.job.promote = true; return true; }
+    const lp = M.lastPreview;
+    if (lp && lp.job.segId === v.segId && lp.job.voicedAt === v.voiced && S.words[S.p] && S.words[S.p].unit === lp.job.u0) {
+      M.lastPreview = null;
+      applyVerify(lp.job, lp.scores, lp.base, lp.eot);
+      return true;
+    }
+    return false;
+  }
   function applyPreview(job, scores, base, eot) {
+    M.lastPreview = { job, scores, base, eot };
     if (!S.words.length || S.finished || !S.listening) return;
     if (S.words[S.p] && S.words[S.p].unit !== job.u0) return;
     const { start, end } = chooseRange(job, scores, base, eot);
@@ -1229,7 +1247,7 @@
         v.noise = Math.max(0.001, v.noise * 0.95 + rms * 0.05);
         v.pre.push(frame);
         if (v.pre.length > 10) v.pre.shift();
-        if (speech) { v.speaking = true; v.seg = v.pre.splice(0); v.silent = 0; v.voiced = 1; v.sinceStream = 0; }
+        if (speech) { v.speaking = true; v.seg = v.pre.splice(0); v.silent = 0; v.voiced = 1; v.sinceStream = 0; v.segId = (v.segId || 0) + 1; }
       } else {
         v.seg.push(frame);
         if (speech) { v.silent = 0; v.voiced++; } else v.silent++;
@@ -1238,7 +1256,10 @@
         else if (v.silent * 30 >= LONG_GAP_MS) { if (fresh >= 250) flushSegment(false); else discardSegment(); } // lang stil: einde, of ruis
         else if (v.seg.length * 30 >= MAX_MS) splitAtQuietest(thr);
         // tussenstand tijdens het reciteren (zie streamPreview)
-        if (v.speaking && !M.holdQueue && ++v.sinceStream * 30 >= STREAM_MS) { v.sinceStream = 0; if (fresh >= 600) streamPreview(); }
+        if (v.speaking && !M.holdQueue) {
+          if (!speech && v.silent * 30 === SPEC_MS && fresh >= MIN_VOICED_MS) { v.sinceStream = 0; streamPreview(true); }
+          else if (++v.sinceStream * 30 >= STREAM_MS * (1 + v.seg.length * 30 / 6000)) { v.sinceStream = 0; if (fresh >= 600) streamPreview(); }
+        }
       }
     }
     v.rest = all.slice(off);
@@ -1268,6 +1289,8 @@
     v.voiced = 0; v.overlapVoiced = 0; v.afterSplit = false;
     // Restbrokje na knippen met (bijna) alleen de overlap: niets nieuws.
     if (afterSplit && fresh * 30 < 400) return;
+    // Al gecontroleerd tijdens de pauze en sindsdien niets meer gezegd? Dan die uitkomst gebruiken.
+    if (!M.holdQueue && reusePreview({ segId: v.segId, voiced })) { if (!final) showHeard('', ''); return; }
     emitFrames(frames, voiced, afterSplit);
     if (!final) showHeard('', '');
   }
