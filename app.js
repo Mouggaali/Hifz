@@ -1230,10 +1230,10 @@
 
   // Spraakdetectie op energie: een stukje eindigt na een pauze van 0,6 s (mits er al ≥ 0,4 s spraak in
   // zit; gewone reciteurs pauzeren vaak tussen losse woorden), na 1,5 s stilte, of na 10 s op het
-  // stilste moment.
+  // stilste moment (max. 6 s: kortere stukken = snellere controle).
   // Korte stukjes = korte wachttijd: het vorige stukje wordt al gecontroleerd terwijl je doorreciteert.
   const FRAME = 480; // 30 ms bij 16 kHz
-  const PAUSE_MS = 600, MAX_MS = 10000, OVERLAP_FRAMES = 20; // overlap 0,6 s bij knippen zonder pauze
+  const PAUSE_MS = 600, MAX_MS = 6000, OVERLAP_FRAMES = 20; // overlap 0,6 s bij knippen zonder pauze
   const MIN_VOICED_MS = 400, LONG_GAP_MS = 1500;
   function newVad() { return { noise: 0.002, speaking: false, pre: [], seg: [], silent: 0, voiced: 0, rest: new Float32Array(0) }; }
   function vadPush(samples) {
