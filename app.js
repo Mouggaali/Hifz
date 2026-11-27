@@ -878,8 +878,8 @@
   // CONTROLEREN welke van de verwachte woorden erin zitten (sneller en betrouwbaarder bij gewone
   // stemmen dan vrij herkennen; zie de test op recitaties van gewone reciteurs).
   const MODELS = {
-    'tarteel': { name: 'whisper-tiny-ar-quran', label: 'Tarteel-model' },
-    'tarteel-base': { name: 'whisper-tiny-ar-quran', label: 'Tarteel-model' } // oude keuze → zelfde model
+    'tarteel': { name: 'whisper-tiny-ar-quran-v2', label: 'Tarteel-model' },
+    'tarteel-base': { name: 'whisper-tiny-ar-quran-v2', label: 'Tarteel-model' } // oude keuze → zelfde model
   };
   // Gemiddelde log-kans per woord waaronder een woord als fout/overgeslagen telt. Afgesteld op
   // recitaties van gewone reciteurs (RetaSy): ±2% van de goede woorden komt eronder.

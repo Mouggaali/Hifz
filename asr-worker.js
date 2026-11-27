@@ -3,13 +3,23 @@
 import * as T from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
 import { createVerifier } from './verify-core.js';
 
-const ALLOWED = ['whisper-tiny-ar-quran'];
+const ALLOWED = ['whisper-tiny-ar-quran-v2'];
 T.env.allowRemoteModels = false;               // alleen het model dat bij de app hoort
 T.env.allowLocalModels = true;
 T.env.localModelPath = new URL('./models/', self.location.href).href;
 T.env.useBrowserCache = true;                  // na de eerste keer uit de cache van de browser
 // Meer rekenkernen als de pagina dat toestaat (zie de headers in sw.js); laat er één vrij voor de app.
 if (self.crossOriginIsolated) T.env.backends.onnx.wasm.numThreads = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 2) - 1));
+
+// Oude modelversies uit de cache van de browser verwijderen (scheelt tientallen MB).
+(async () => {
+  try {
+    const c = await caches.open('transformers-cache');
+    for (const req of await c.keys()) {
+      if (/\/models\/whisper-(tiny|base)-ar-quran\//.test(req.url)) await c.delete(req);
+    }
+  } catch { /* niet erg */ }
+})();
 
 const loaded = {}; // modelnaam -> Promise<verifier>
 function load(name) {
