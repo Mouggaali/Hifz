@@ -1038,6 +1038,7 @@
     emitFrames(seg.splice(0, k + 1), v.voiced);
     v.seg = rest;
     v.voiced = rest.filter(f => f.rms > thr).length;
+    v.overlapVoiced = v.voiced; // deze spraak zat al in het vorige stukje
     v.silent = 0;
   }
   function flushSegment(final) {
@@ -1046,8 +1047,10 @@
     v.speaking = false;
     const frames = v.seg.splice(0);
     v.silent = 0;
-    const voiced = v.voiced;
-    v.voiced = 0;
+    const voiced = v.voiced, fresh = v.voiced - (v.overlapVoiced || 0);
+    v.voiced = 0; v.overlapVoiced = 0;
+    // Restbrokje na knippen met (bijna) alleen de overlap: niets nieuws, en het model verzint er vaak iets bij.
+    if (fresh * 30 < 400) return;
     emitFrames(frames, voiced);
     if (!final) showHeard('', '');
   }
