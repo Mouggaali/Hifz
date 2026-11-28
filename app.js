@@ -1003,10 +1003,13 @@
   }
   // Bij het afsluiten van een stukje: is er al een (lopende of klare) controle van precies dit stuk?
   // Dan die gebruiken in plaats van opnieuw te rekenen.
+  // Een paar frames "nieuw geluid" na de start (nagalm, ademhaling) tellen niet als nieuwe spraak.
+  const REUSE_SLACK = 1; // frame = 30 ms (een losse tik); meer zou een kort, zacht laatste woord kunnen missen
   function reusePreview(v) {
-    if (M.job && M.job.preview && M.job.segId === v.segId && M.job.voicedAt === v.voiced) { M.job.promote = true; return true; }
+    const same = j => j.segId === v.segId && v.voiced - j.voicedAt <= REUSE_SLACK;
+    if (M.job && M.job.preview && same(M.job)) { M.job.promote = true; return true; }
     const lp = M.lastPreview;
-    if (lp && lp.job.segId === v.segId && lp.job.voicedAt === v.voiced && S.words[S.p] && S.words[S.p].unit === lp.job.u0) {
+    if (lp && same(lp.job) && S.words[S.p] && S.words[S.p].unit === lp.job.u0) {
       M.lastPreview = null;
       applyVerify(lp.job, lp.scores, lp.base, lp.eot);
       return true;
@@ -1095,7 +1098,9 @@
       return { start: s0, end, best };
     };
     let res = from(0);
-    for (let s = 1; s < gain.length; s++) {
+    // Alleen bij voldoende audio: op een heel kort stukje (bijv. één lang aangehouden woord) is er te
+    // weinig bewijs om te besluiten dat een hele ayah is overgeslagen.
+    for (let s = 1; s < gain.length && job.secs >= 2.0; s++) {
       const u = S.units[job.u0 + s];
       if (!u || S.ayahs[S.words[u.start].ai].start !== u.start) continue; // alleen bij het begin van een ayah
       const r = from(s);
@@ -1106,6 +1111,7 @@
 
   // Uitkomst verwerken: tot waar heb je gereciteerd, en welke woorden waren fout of overgeslagen?
   function applyVerify(job, scores, base, eot) {
+    M.lastPreview = null; // na een definitieve beoordeling gelden oudere tussenstanden niet meer
     if (!S.words.length || S.finished) return;
     if (S.words[S.p] && S.words[S.p].unit !== job.u0) return; // positie intussen veranderd (hint, opnieuw)
     const { start, end } = chooseRange(job, scores, base, eot);
@@ -1289,6 +1295,8 @@
     v.voiced = rest.filter(f => f.rms > thr).length;
     v.overlapVoiced = v.voiced; // deze spraak zat al in het vorige stukje
     v.afterSplit = true;        // volgend stukje begint midden in je recitatie
+    v.segId = (v.segId || 0) + 1; // nieuw stuk: tussenstanden van vóór de knip gelden niet meer
+    M.lastPreview = null;
     v.silent = 0;
   }
   function flushSegment(final) {
