@@ -12,7 +12,7 @@ Een web-app om de Koran te memoriseren. Je reciteert uit je hoofd terwijl de app
 - **Oefenen per mushaf-pagina:** de Madani-mushaf (604 pagina's, 15 regels) met dezelfde regelindeling als op papier, surah-koppen en bismillah, ook als een pagina meerdere surahs bevat. Herhalen in het dagplan gaat dan per pagina. Regelindeling: [quran.com API](https://api.quran.com).
 - **Stap voor stap leren:** luisteren, meelezen, met hints, uit het hoofd, en daarna de ayat aan elkaar.
 - **Herhaalschema:** de app plant zelf wanneer je een ayah herhaalt. Ayat met fouten komen snel terug, foutloze steeds later.
-- **Dagplan:** nieuw leren, recent geleerd herhalen en oude stof herhalen.
+- **Dagplan:** nieuw leren (een aantal ayat, of ¼, ½ of 1 mushaf-pagina per dag), recent geleerd herhalen en oude stof herhalen.
 - **Audio** van Alafasy, Al-Husary en Al-Minshawi, met herhalen en snelheid.
 - **Back-up** van je voortgang als bestand, om veilig te bewaren of over te zetten naar een ander apparaat.
 

@@ -565,25 +565,61 @@
 
   function newRange() {
     const p = settings.plan;
-    if (!p || p.done) return null;
+    if (!p || p.done || p.unit === 'page') return null;
     const meta = S.list[p.surah - 1];
     if (!meta) return null;
     return { s: p.surah, from: p.ayah, to: Math.min(meta.count, p.ayah + p.perDay - 1) };
   }
-  function advancePlan(to) {
+  // Plan een stap verder zetten na het leren van een deel (ayat: na de laatste ayah; pagina: volgend deel).
+  function advancePlan(g) {
     const p = settings.plan;
     if (!p) return;
-    const meta = S.list[p.surah - 1];
-    if (to < meta.count) p.ayah = to + 1;
-    else {
-      const next = p.surah + (p.dir === 'down' ? -1 : 1);
-      if (next < 1 || next > 114) p.done = true;
-      else { p.surah = next; p.ayah = 1; }
+    if (p.unit === 'page') {
+      p.part = (p.part || 0) + 1;
+      if (p.part >= p.parts) {
+        p.part = 0;
+        p.page += p.dir === 'down' ? -1 : 1;
+        if (p.page < 1 || p.page > 604) p.done = true;
+      }
+    } else {
+      const [sn, to] = g.keys[g.keys.length - 1];
+      if (sn !== p.surah) { saveSettings(); return; }
+      const meta = S.list[p.surah - 1];
+      if (to < meta.count) p.ayah = to + 1;
+      else {
+        const next = p.surah + (p.dir === 'down' ? -1 : 1);
+        if (next < 1 || next > 114) p.done = true;
+        else { p.surah = next; p.ayah = 1; }
+      }
     }
     saveSettings();
   }
 
+  // Deel van een mushaf-pagina: de pagina wordt op ayah-grenzen in `parts` stukken van ongeveer
+  // evenveel woorden verdeeld. Geeft [[surah, ayah], ...].
+  async function portionKeys(page, part, parts) {
+    const data = await loadPageData(page);
+    const lens = data.v.map(v => v.w.length || 1);
+    const total = lens.reduce((t, x) => t + x, 0);
+    let before = 0;
+    const keys = [];
+    data.v.forEach((v, i) => {
+      const mid = (before + lens[i] / 2) / total;
+      before += lens[i];
+      if (Math.min(parts - 1, Math.floor(mid * parts)) === part) keys.push(v.k.split(':').map(Number));
+    });
+    return keys;
+  }
+  const PART_NAMES = { 2: ['1e helft', '2e helft'], 4: ['1e kwart', '2e kwart', '3e kwart', '4e kwart'] };
+  const planPageLabel = p => `Pagina ${p.page}${p.parts > 1 ? ' · ' + PART_NAMES[p.parts][p.part || 0] : ''}`;
+
   const rangeName = (s, from, to) => `${S.list[s - 1] ? S.list[s - 1].en : 'Surah ' + s} ${from === to ? from : from + '–' + to}`;
+  const surahEn = s => (S.list[s - 1] ? S.list[s - 1].en : 'Surah ' + s);
+  const keysName = keys => {
+    const [s1, a1] = keys[0], [s2, a2] = keys[keys.length - 1];
+    return s1 === s2 ? rangeName(s1, a1, a2) : `${surahEn(s1)} ${a1} – ${surahEn(s2)} ${a2}`;
+  };
+  const rangeKeys = (s, from, to) => { const k = []; for (let a = from; a <= to; a++) k.push([s, a]); return k; };
 
   function planButton(label, sub, onClick) {
     const b = document.createElement('button');
@@ -604,8 +640,21 @@
     const box = $('#planNew');
     box.innerHTML = '';
     const nr = newRange();
+    const pp = settings.plan;
     if (!settings.plan) {
-      box.appendChild(planButton('Maak je plan', 'Kies waar je begint en hoeveel ayat per dag', openPlanDialog));
+      box.appendChild(planButton('Maak je plan', 'Kies waar je begint en hoeveel ayat of pagina per dag', openPlanDialog));
+    } else if (pp.unit === 'page' && !pp.done) {
+      const doneToday = (t.np || 0) >= 1;
+      box.appendChild(planButton(planPageLabel(pp),
+        doneToday ? 'Klaar voor vandaag ✓ · toch verder' : 'nieuw stuk · stap voor stap leren',
+        async () => {
+          let keys = [];
+          try { keys = await portionKeys(pp.page, pp.part || 0, pp.parts); }
+          catch (e) { toast('De pagina kon niet geladen worden. Controleer je internet.', 'warn'); return; }
+          if (!keys.length) { advancePlan(null); renderPlan(); return; } // leeg deel (lange ayah): door naar het volgende
+          startGuideKeys(keys, true, { page: pp.page });
+        }));
+      if (doneToday) box.firstChild.classList.add('done');
     } else if (!nr) {
       box.innerHTML = '<p class="note">Je plan is helemaal af. Mashallah!</p>';
     } else {
@@ -613,7 +662,7 @@
       const cnt = nr.to - nr.from + 1;
       box.appendChild(planButton(rangeName(nr.s, nr.from, nr.to),
         doneToday ? `Klaar voor vandaag ✓ · toch verder` : `${cnt} nieuwe ayat · stap voor stap leren`,
-        () => startGuide(nr.s, nr.from, nr.to, true)));
+        () => startGuideKeys(rangeKeys(nr.s, nr.from, nr.to), true)));
       if (doneToday) box.firstChild.classList.add('done');
     }
     // Herhalen
@@ -652,21 +701,42 @@
   }
 
   function openPlanDialog() {
-    const p = settings.plan || { surah: settings.surah, ayah: 1, perDay: 3, dir: 'up' };
+    const p = settings.plan || { unit: settings.view === 'page' ? 'page' : 'ayah', surah: settings.surah, ayah: 1, perDay: 3, page: settings.page || 1, parts: 2, dir: 'up' };
     const sel = $('#planSurah');
     if (!sel.options.length) for (const s of S.list) { const o = document.createElement('option'); o.value = s.n; o.textContent = `${s.n}. ${s.en}`; sel.appendChild(o); }
-    sel.value = p.surah; $('#planAyah').value = p.ayah; $('#planPer').value = p.perDay; $('#planDir').value = p.dir;
+    $('#planUnit').value = p.unit === 'page' ? 'page' : 'ayah';
+    sel.value = p.surah || settings.surah; $('#planAyah').value = p.ayah || 1; $('#planPer').value = p.perDay || 3;
+    $('#planPage').value = p.page || settings.page || 1; $('#planParts').value = String(p.parts || 2);
+    $('#planDir').value = p.dir || 'up';
+    updatePlanDialog();
     $('#planDlg').showModal();
   }
+  function updatePlanDialog() {
+    const page = $('#planUnit').value === 'page';
+    $('#planAyahFields').hidden = page;
+    $('#planPageFields').hidden = !page;
+    const o = $('#planDir').options;
+    if (o && o.length >= 2) {
+      o[0].textContent = page ? 'de volgende pagina (bijv. 1 → 2 → 3)' : 'de volgende surah (bijv. 2 → 3 → 4)';
+      o[1].textContent = page ? 'de vorige pagina (bijv. 604 → 603 → 602)' : 'de vorige surah (bijv. 114 → 113 → 112)';
+    }
+    $('#planDirLbl').textContent = page ? 'Als de pagina af is, verder met' : 'Als de surah af is, verder met';
+  }
   function savePlan() {
-    const s = clamp(+$('#planSurah').value || 1, 1, 114);
-    const meta = S.list[s - 1];
-    settings.plan = {
-      surah: s,
-      ayah: clamp(+$('#planAyah').value || 1, 1, meta.count),
-      perDay: clamp(+$('#planPer').value || 3, 1, 20),
-      dir: $('#planDir').value === 'down' ? 'down' : 'up'
-    };
+    const dir = $('#planDir').value === 'down' ? 'down' : 'up';
+    if ($('#planUnit').value === 'page') {
+      const parts = [1, 2, 4].includes(+$('#planParts').value) ? +$('#planParts').value : 2;
+      settings.plan = { unit: 'page', page: clamp(+$('#planPage').value || 1, 1, 604), part: 0, parts, dir };
+    } else {
+      const s = clamp(+$('#planSurah').value || 1, 1, 114);
+      const meta = S.list[s - 1];
+      settings.plan = {
+        unit: 'ayah', surah: s,
+        ayah: clamp(+$('#planAyah').value || 1, 1, meta.count),
+        perDay: clamp(+$('#planPer').value || 3, 1, 20),
+        dir
+      };
+    }
     saveSettings();
     $('#planDlg').close();
     renderPlan();
@@ -674,27 +744,51 @@
   }
 
   /* ---------- Leermodus: stap voor stap ---------- */
-  let G = null; // { s, from, to, steps, i, tries, isPlan }
-  function buildSteps(from, to) {
+  let G = null; // { keys, steps, i, tries, isPlan, plan }
+  function buildSteps(keys) {
+    const multi = new Set(keys.map(k => k[0])).size > 1;
+    const name = ([sn, a]) => multi ? `${surahEn(sn)} ${a}` : `ayah ${a}`;
     const st = [];
-    for (let a = from; a <= to; a++) {
-      st.push({ t: 'listen', from: a, to: a, times: 3, label: `Luister 3× naar ayah ${a}` });
-      st.push({ t: 'recite', from: a, to: a, vis: 'visible', max: 2, label: `Reciteer ayah ${a} terwijl je meeleest` });
-      st.push({ t: 'recite', from: a, to: a, vis: 'hints', max: 1, label: `Reciteer ayah ${a} met alleen het eerste woord` });
-      st.push({ t: 'recite', from: a, to: a, vis: 'hidden', max: 1, label: `Reciteer ayah ${a} uit je hoofd` });
-      if (a > from) st.push({ t: 'recite', from, to: a, vis: 'hidden', max: a - from + 1, label: `Reciteer ayah ${from} t/m ${a} achter elkaar uit je hoofd` });
-    }
+    keys.forEach((k, i) => {
+      st.push({ t: 'listen', keys: [k], times: 3, label: `Luister 3× naar ${name(k)}` });
+      st.push({ t: 'recite', keys: [k], vis: 'visible', max: 2, label: `Reciteer ${name(k)} terwijl je meeleest` });
+      st.push({ t: 'recite', keys: [k], vis: 'hints', max: 1, label: `Reciteer ${name(k)} met alleen het eerste woord` });
+      st.push({ t: 'recite', keys: [k], vis: 'hidden', max: 1, label: `Reciteer ${name(k)} uit je hoofd` });
+      if (i > 0) st.push({ t: 'recite', keys: keys.slice(0, i + 1), vis: 'hidden', max: i + 1, label: `Reciteer ${name(keys[0])} t/m ${name(k)} achter elkaar uit je hoofd` });
+    });
     return st;
   }
-  function startGuide(s, from, to, isPlan) {
-    G = { s, from, to, steps: buildSteps(from, to), i: 0, tries: 0, isPlan: !!isPlan };
+  function startGuide(s, from, to, isPlan) { startGuideKeys(rangeKeys(s, from, to), isPlan); }
+  function startGuideKeys(keys, isPlan, plan) {
+    G = { keys, steps: buildSteps(keys), i: 0, tries: 0, isPlan: !!isPlan, plan: plan || null };
     runStep();
+  }
+  // Ayat laden in de ayat-weergave; mag over meerdere surahs gaan.
+  async function loadKeys(keys, keepGuide) {
+    const sn = keys[0][0];
+    if (keys.every(k => k[0] === sn)) return loadRange(sn, keys[0][1], keys[keys.length - 1][1], keepGuide);
+    if (!keepGuide && G) endGuide();
+    stopListening(); stopAudio();
+    setStatus('Tekst laden…');
+    const items = [];
+    try {
+      for (const [s2, a] of keys) { const ayat = await loadSurahText(s2); if (ayat[a - 1]) items.push({ ...ayat[a - 1], sn: s2 }); }
+    } catch (e) { setStatus(`De tekst kon niet geladen worden. Controleer je internetverbinding. (${e.message})`, true); return; }
+    S.view = 'ayah'; settings.view = 'ayah'; saveSettings(); updateUnitUi();
+    S.items = items; S.surah = S.list[sn - 1];
+    S.from = keys[0][1]; S.to = keys.filter(k => k[0] === sn).slice(-1)[0][1];
+    $('#surahSel').value = sn;
+    $('#surahAr').textContent = [...new Set(keys.map(k => k[0]))].map(n => S.list[n - 1].ar).join(' · ');
+    $('#surahMeta').textContent = keysName(keys);
+    heardFinal = ''; showHeard('', '');
+    build();
+    renderStats();
   }
   async function runStep() {
     if (!G) return;
     const g = G, step = g.steps[g.i];
     renderGuide();
-    await loadRange(g.s, step.from, step.to, true);
+    await loadKeys(step.keys, true);
     if (G !== g) return;
     S.visOverride = step.t === 'listen' ? 'visible' : step.vis;
     render();
@@ -726,17 +820,18 @@
   function guideDone() {
     const g = G;
     endGuide();
-    const cnt = g.to - g.from + 1;
+    const cnt = g.keys.length;
     const P = getProgress();
     const d = P.days[today()] || { a: 0, w: 0, e: 0 };
     d.n = (d.n || 0) + cnt;
+    if (g.isPlan && g.plan && g.plan.page) d.np = (d.np || 0) + 1; // deel van een pagina geleerd
     P.days[today()] = d;
     store.set('hifz:progress', P);
-    if (g.isPlan) advancePlan(g.to);
-    loadRange(g.s, g.from, g.to);
+    if (g.isPlan) advancePlan(g);
+    if (g.plan && g.plan.page) loadPages(g.plan.page, g.plan.page); else loadKeys(g.keys);
     showDialog('Goed gedaan!',
       [[cnt, cnt === 1 ? 'ayah geleerd' : 'ayat geleerd'], [g.steps.length, 'stappen'], ['morgen', 'eerste herhaling']],
-      [`Je hebt ${rangeName(g.s, g.from, g.to)} geleerd. Ze staan nu in je herhaalschema.`],
+      [`Je hebt ${keysName(g.keys)} geleerd. Ze staan nu in je herhaalschema.`],
       [{ label: 'Sluiten', primary: true, fn: () => {} }]);
   }
   function endGuide() {
@@ -750,7 +845,7 @@
     if (!G) { el.hidden = true; return; }
     el.hidden = false;
     const step = G.steps[G.i];
-    $('#gStep').textContent = `Stap ${G.i + 1} van ${G.steps.length} · ${rangeName(G.s, G.from, G.to)}`;
+    $('#gStep').textContent = `Stap ${G.i + 1} van ${G.steps.length} · ${keysName(G.keys)}`;
     $('#gTitle').textContent = step.label;
     $('#gHint').textContent = step.t === 'listen'
       ? 'Luister goed en lees mee. De volgende stap begint vanzelf.'
@@ -1748,6 +1843,7 @@
     $('#planEdit').addEventListener('click', openPlanDialog);
     $('#planSave').addEventListener('click', savePlan);
     $('#planCancel').addEventListener('click', () => $('#planDlg').close());
+    $('#planUnit').addEventListener('change', updatePlanDialog);
     $('#bkSave').addEventListener('click', exportBackup);
     $('#bkLoad').addEventListener('click', () => $('#bkFile').click());
     $('#bkFile').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; if (f) importBackup(f); e.target.value = ''; });
@@ -1802,7 +1898,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).

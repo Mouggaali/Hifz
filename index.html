@@ -214,12 +214,33 @@
 <dialog id="planDlg">
   <h2>Mijn hifz-plan</h2>
   <p class="note">Elke dag leer je een paar nieuwe ayat. De app plant zelf wanneer je ze herhaalt: ayat met fouten komen snel terug, foutloze ayat steeds later.</p>
-  <label class="fld"><span>Beginnen bij surah</span><select id="planSurah"></select></label>
-  <div class="two">
-    <label class="fld"><span>Vanaf ayah</span><input type="number" id="planAyah" min="1" value="1"></label>
-    <label class="fld"><span>Nieuwe ayat per dag</span><input type="number" id="planPer" min="1" max="20" value="3"></label>
+  <label class="fld"><span>Nieuwe stof per</span>
+    <select id="planUnit">
+      <option value="ayah">aantal ayat per dag</option>
+      <option value="page">mushaf-pagina (bijv. ½ pagina per dag)</option>
+    </select>
+  </label>
+  <div id="planAyahFields">
+    <label class="fld"><span>Beginnen bij surah</span><select id="planSurah"></select></label>
+    <div class="two">
+      <label class="fld"><span>Vanaf ayah</span><input type="number" id="planAyah" min="1" value="1"></label>
+      <label class="fld"><span>Nieuwe ayat per dag</span><input type="number" id="planPer" min="1" max="20" value="3"></label>
+    </div>
   </div>
-  <label class="fld"><span>Als de surah af is, verder met</span>
+  <div id="planPageFields" hidden>
+    <div class="two">
+      <label class="fld"><span>Beginnen bij pagina</span><input type="number" id="planPage" min="1" max="604" value="1"></label>
+      <label class="fld"><span>Per dag</span>
+        <select id="planParts">
+          <option value="4">¼ pagina</option>
+          <option value="2">½ pagina</option>
+          <option value="1">1 hele pagina</option>
+        </select>
+      </label>
+    </div>
+    <p class="note">De pagina wordt op ayah-grenzen in gelijke delen verdeeld. Elk deel leer je met de vaste stappen.</p>
+  </div>
+  <label class="fld"><span id="planDirLbl">Als de surah af is, verder met</span>
     <select id="planDir">
       <option value="up">de volgende surah (bijv. 2 → 3 → 4)</option>
       <option value="down">de vorige surah (bijv. 114 → 113 → 112)</option>
