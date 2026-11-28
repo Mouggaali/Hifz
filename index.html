@@ -32,10 +32,21 @@
   <!-- Instellingen -->
   <aside class="panel side" aria-label="Instellingen">
     <h2>Wat wil je oefenen?</h2>
+    <div class="fld">
+      <span>Oefenen per</span>
+      <div class="seg seg2" id="unitSeg" role="radiogroup" aria-label="Oefenen per ayat of per mushaf-pagina">
+        <button type="button" data-u="ayah">Ayat</button>
+        <button type="button" data-u="page">Mushaf-pagina</button>
+      </div>
+    </div>
     <label class="fld"><span>Surah</span><select id="surahSel"></select></label>
-    <div class="two">
+    <div class="two" id="ayahFields">
       <label class="fld"><span>Van ayah</span><input type="number" id="fromAyah" min="1" value="1"></label>
       <label class="fld"><span>Tot en met</span><input type="number" id="toAyah" min="1" value="7"></label>
+    </div>
+    <div class="two" id="pageFields" hidden>
+      <label class="fld"><span>Van pagina</span><input type="number" id="fromPage" min="1" max="604" value="1"></label>
+      <label class="fld"><span>Tot en met</span><input type="number" id="toPage" min="1" max="604" value="1"></label>
     </div>
     <button id="loadBtn" class="btn primary wide" type="button">Laden</button>
     <div class="two btns">
@@ -112,6 +123,10 @@
       <div>
         <div class="surah-ar" id="surahAr" lang="ar" dir="rtl"></div>
         <div class="surah-meta" id="surahMeta"></div>
+        <div class="page-nav" id="pageNav" hidden>
+          <button type="button" class="btn sm" id="prevPage" title="Vorige pagina">→ Vorige</button>
+          <button type="button" class="btn sm" id="nextPage" title="Volgende pagina">Volgende ←</button>
+        </div>
       </div>
       <ul class="legend">
         <li><i class="dot ok"></i>Goed</li>

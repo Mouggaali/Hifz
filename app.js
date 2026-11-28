@@ -121,19 +121,56 @@
   }
   // Per ayah: t = Uthmani-tekst (die je ziet), s = "simple"-tekst (de schrijfwijze van het spraakmodel).
   async function loadSurahText(n) {
-    const key = 'hifz:text2:' + n;
+    const key = 'hifz:text3:' + n;
     const hit = store.get(key);
     if (hit) return hit;
     const [u, s] = await getJSON(`${API}/surah/${n}/editions/quran-uthmani,quran-simple`);
-    const ayat = u.ayahs.map((a, i) => ({ num: a.numberInSurah, g: a.number, t: a.text.replace(/﻿/g, ''), s: s.ayahs[i].text.replace(/﻿/g, '') }));
-    // Bewaar maximaal 6 surahs, zodat er altijd ruimte blijft voor je voortgang.
+    // pg/juz: pagina en juz in de Madani-mushaf (voor oefenen per pagina)
+    const ayat = u.ayahs.map((a, i) => ({ num: a.numberInSurah, g: a.number, pg: a.page, juz: a.juz, t: a.text.replace(/﻿/g, ''), s: s.ayahs[i].text.replace(/﻿/g, '') }));
+    // Bewaar een beperkt aantal surahs, zodat er altijd ruimte blijft voor je voortgang.
     const lru = store.get('hifz:lru', []).filter(x => x !== n);
     lru.push(n);
-    for (let k = 1; k <= 114; k++) store.del('hifz:text:' + k); // oude opslag (alleen Uthmani) opruimen
-    while (lru.length > 6) store.del('hifz:text2:' + lru.shift());
+    for (let k = 1; k <= 114; k++) { store.del('hifz:text:' + k); store.del('hifz:text2:' + k); } // oude opslag opruimen
+    while (lru.length > 8) store.del('hifz:text3:' + lru.shift());
     store.set('hifz:lru', lru);
     store.set(key, ayat);
     return ayat;
+  }
+
+  // Begin-ayah van elke mushaf-pagina (604), voor "op welke pagina staat deze ayah?".
+  let PAGE_STARTS = store.get('hifz:pagestarts', null);
+  async function loadPageStarts() {
+    if (PAGE_STARTS) return PAGE_STARTS;
+    const d = await getJSON(API + '/meta');
+    PAGE_STARTS = d.pages.references.map(r => [r.surah, r.ayah]);
+    store.set('hifz:pagestarts', PAGE_STARTS);
+    return PAGE_STARTS;
+  }
+  function pageOf(s, a) {
+    let lo = 0, hi = PAGE_STARTS.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      const [ms, ma] = PAGE_STARTS[mid];
+      if (ms < s || (ms === s && ma <= a)) lo = mid; else hi = mid - 1;
+    }
+    return lo + 1;
+  }
+
+  // Regelindeling van een mushaf-pagina (Madani, 15 regels) van quran.com: per ayah de regel van elk woord.
+  const QC = 'https://api.quran.com/api/v4';
+  async function loadPageData(p) {
+    const key = 'hifz:pg:' + p;
+    const hit = store.get(key);
+    if (hit) return hit;
+    const r = await fetch(`${QC}/verses/by_page/${p}?words=true&word_fields=line_number,text_uthmani&fields=verse_key&per_page=50`);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    const data = {
+      juz: d.verses[0] && d.verses[0].juz_number,
+      v: d.verses.map(v => ({ k: v.verse_key, w: v.words.filter(w => w.char_type_name === 'word').map(w => [w.line_number, norm(w.text_uthmani || '')]) }))
+    };
+    store.set(key, data);
+    return data;
   }
 
   /* ---------- Toestand ---------- */
@@ -161,27 +198,89 @@
     $('#mushaf').appendChild(d);
   }
 
+  // S.items: de ayat die getoond worden, elk met sn (surah). In pagina-weergave heeft elke ayah ook
+  // qc: [regel, genormaliseerd woord] per woord (van quran.com) en pg (pagina).
+  const BISM_TEXT = 'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ';
   function build() {
     const m = $('#mushaf');
     m.innerHTML = '';
+    const pageView = S.view === 'page';
+    m.classList.toggle('page-view', pageView);
     S.words = []; S.ayahs = []; S.units = [];
-    const sn = S.surah.n;
-    const hasBism = sn !== 1 && sn !== 9;
-    if (S.from === 1 && hasBism) {
-      const b = document.createElement('div');
-      b.className = 'bismillah';
-      b.textContent = 'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ';
-      m.appendChild(b);
-    }
-    for (const a of S.ayat) {
-      if (a.num < S.from || a.num > S.to) continue;
+    let frame = null, framePg = null, lineEl = null, lineKey = null;
+    const newFrame = pg => {
+      frame = document.createElement('div');
+      frame.className = 'mpage';
+      frame.dataset.pg = pg;
+      const foot = document.createElement('div');
+      foot.className = 'mpage-foot';
+      foot.textContent = arNum(pg);
+      frame.appendChild(foot);
+      m.appendChild(frame);
+      framePg = pg; lineEl = null; lineKey = null;
+    };
+    const addBlock = el => {
+      if (pageView) { frame.insertBefore(el, frame.lastChild); lineEl = null; lineKey = null; } else m.appendChild(el);
+    };
+    const lineFor = (pg, ln) => {
+      if (pg !== framePg) newFrame(pg);
+      const k = pg + ':' + ln;
+      if (k !== lineKey) {
+        lineEl = document.createElement('div');
+        lineEl.className = 'line';
+        frame.insertBefore(lineEl, frame.lastChild);
+        lineKey = k;
+      }
+      return lineEl;
+    };
+
+    S.items.forEach((a, idx) => {
+      const sn = a.sn, hasBism = sn !== 1 && sn !== 9;
+      if (pageView && a.pg !== framePg) newFrame(a.pg);
+      // Surah-kop en bismillah: in pagina-weergave bij elk begin van een surah; in ayat-weergave
+      // alleen de bismillah als je bij ayah 1 begint.
+      if (a.num === 1) {
+        if (pageView) {
+          const h = document.createElement('div');
+          h.className = 'surah-head';
+          h.textContent = (S.list[sn - 1] || {}).ar || ('سورة ' + sn);
+          addBlock(h);
+        }
+        if (hasBism) {
+          const b = document.createElement('div');
+          b.className = 'bismillah';
+          b.textContent = BISM_TEXT;
+          addBlock(b);
+        }
+      }
       let toks = tokenize(a.t);
       if (a.num === 1 && hasBism && toks.length > 4 && BISM.every((b, i) => toks[i].n === b)) toks = toks.slice(4);
-      const span = document.createElement('span');
-      span.className = 'ayah';
+      // regel per woord (pagina-weergave): koppelen aan de woorden van quran.com
+      let lines = null;
+      if (pageView && a.qc && a.qc.length) {
+        lines = new Array(toks.length).fill(a.qc[0][0]);
+        if (a.qc.length === toks.length) toks.forEach((t, i) => { lines[i] = a.qc[i][0]; });
+        else for (const g of alignWords(toks.map(t => t.n), a.qc.map(q => q[1]))) {
+          const ln = g.s.length ? a.qc[g.s[g.s.length - 1]][0] : null;
+          for (const i of g.u) lines[i] = ln != null ? ln : (i > 0 ? lines[i - 1] : a.qc[0][0]);
+        }
+      }
       const ai = S.ayahs.length;
-      const A = { num: a.num, g: a.g, start: S.words.length, end: 0, el: span, done: false, peeks: 0 };
-      for (const t of toks) {
+      const A = { sn, num: a.num, g: a.g, pg: a.pg, start: S.words.length, end: 0, els: [], done: false, peeks: 0 };
+      let part = null, partLine = null;
+      const partFor = i => {
+        const host = lines ? lineFor(a.pg, lines[i]) : m;
+        if (!part || host !== partLine) {
+          part = document.createElement('span');
+          part.className = 'ayah';
+          host.appendChild(part);
+          A.els.push(part);
+          partLine = host;
+        }
+        return part;
+      };
+      toks.forEach((t, i) => {
+        const span = partFor(i);
         const w = document.createElement('span');
         w.className = 'w';
         w.textContent = t.d;
@@ -196,8 +295,9 @@
         }
         span.appendChild(document.createTextNode(' '));
         S.words.push({ d: t.d, n: t.n, ai, el: w, peek: false });
-      }
+      });
       A.end = S.words.length;
+      A.el = A.els[0];
       // Koppel de Uthmani-woorden aan de "simple"-woorden die het spraakmodel verwacht.
       const sw = modelWords(a.s || a.t, a.num === 1 && hasBism);
       for (const g of alignWords(toks.map(t => t.n), sw.map(x => x.n))) {
@@ -210,17 +310,39 @@
       end.type = 'button';
       end.className = 'ayah-end';
       end.textContent = arNum(a.num);
-      end.title = `Ayah ${a.num}: begin hier`;
+      end.title = `${(S.list[sn - 1] || {}).en || sn} ${a.num}: begin hier`;
       end.dataset.ai = ai;
-      span.appendChild(end);
-      m.appendChild(span);
-      m.appendChild(document.createTextNode(' '));
+      (part || partFor(0)).appendChild(end);
+      if (!pageView) m.appendChild(document.createTextNode(' '));
       S.ayahs.push(A);
-    }
+    });
     S.status = S.words.map(() => 'pending');
     S.p = 0; S.mism = 0; S.finished = false;
     render();
+    if (pageView) fitPage();
   }
+
+  // Pagina passend maken: lettergrootte zo dat elke regel op de breedte past; regels die veel korter
+  // zijn dan de breedte (einde van een surah, eerste pagina's) gecentreerd in plaats van uitgevuld.
+  function fitPage() {
+    const m = $('#mushaf');
+    if (!m.classList || !m.classList.contains('page-view') || !m.querySelectorAll) return;
+    const lines = [...m.querySelectorAll('.line')];
+    if (!lines.length || !lines[0].getBoundingClientRect) return;
+    m.style.fontSize = '';
+    const width = l => [...l.querySelectorAll('.w, .mk, .ayah-end')].reduce((t, e) => t + e.getBoundingClientRect().width, 0);
+    const avail = lines[0].clientWidth || 1;
+    let fs = parseFloat(getComputedStyle(m).fontSize) || 28;
+    for (let k = 0; k < 4; k++) {
+      const worst = Math.max(...lines.map(l => width(l) / avail));
+      if (worst <= 0.94) break;
+      fs = fs * 0.92 / worst;
+      m.style.fontSize = fs + 'px';
+    }
+    for (const l of lines) l.classList.toggle('short', width(l) / avail < 0.72);
+  }
+  let fitTimer = null;
+  if (window.addEventListener) window.addEventListener('resize', () => { clearTimeout(fitTimer); fitTimer = setTimeout(fitPage, 150); });
 
   let lastScrolled = -1;
   const effVis = () => S.visOverride || settings.vis;
@@ -362,7 +484,7 @@
     const hints = st.filter(s => s === 'hint').length + a.peeks;
     const perfect = err + hints === 0;
     const P = getProgress();
-    const key = S.surah.n + ':' + a.num;
+    const key = a.sn + ':' + a.num;
     const r = P.ayat[key] || { c: 0, e: 0, le: 0, m: 0 };
     r.c++; r.e += err; r.le = err + hints; r.l = today();
     const hidden = effVis() === 'hidden';
@@ -501,6 +623,20 @@
       ul.innerHTML = '';
       const list = runs.filter(r => r.kind === kind);
       if (!list.length) { ul.innerHTML = '<li class="empty">Niets te herhalen ✓</li>'; continue; }
+      // Bij oefenen per pagina: herhalen per mushaf-pagina in plaats van per reeks ayat.
+      if (S.view === 'page' && PAGE_STARTS) {
+        const pages = new Map();
+        for (const r of list) for (let a = r.from; a <= r.to; a++) { const pg = pageOf(r.s, a); pages.set(pg, (pages.get(pg) || 0) + 1); }
+        for (const [pg, n] of [...pages].sort((x, y) => x[0] - y[0])) {
+          const li = document.createElement('li');
+          li.appendChild(planButton(`Pagina ${pg}`, `${n} ayah${n === 1 ? '' : 's'} te herhalen · hele pagina uit je hoofd`, () => {
+            setVis('hidden');
+            loadPages(pg, pg);
+          }));
+          ul.appendChild(li);
+        }
+        continue;
+      }
       for (const r of list) {
         const li = document.createElement('li');
         const n = r.to - r.from + 1;
@@ -805,13 +941,16 @@
     });
     if (effVis() === 'hidden') {
       const P = getProgress();
-      const r = P.ayat[S.surah.n + ':' + S.ayahs[S.ayahs.length - 1].num];
+      const la = S.ayahs[S.ayahs.length - 1];
+      const r = P.ayat[la.sn + ':' + la.num];
       if (r && r.due) lines.push(`Volgende herhaling: ${r.due === addDays(1) ? 'morgen' : 'over ' + r.int + ' dagen'}.`);
     }
-    const atEnd = S.to >= S.surah.count;
-    const size = S.to - S.from + 1;
+    const isPage = S.view === 'page';
+    const atEnd = isPage ? S.pageTo >= 604 : S.to >= S.surah.count;
+    const size = isPage ? S.pageTo - S.pageFrom + 1 : S.to - S.from + 1;
     const next = () => {
-      if (!atEnd) loadRange(S.surah.n, S.to + 1, Math.min(S.surah.count, S.to + size));
+      if (isPage) { if (!atEnd) loadPages(S.pageTo + 1, Math.min(604, S.pageTo + size)); }
+      else if (!atEnd) loadRange(S.surah.n, S.to + 1, Math.min(S.surah.count, S.to + size));
       else if (S.surah.n < 114) { const nx = S.list[S.surah.n]; loadRange(nx.n, 1, Math.min(nx.count, 7)); }
     };
     showDialog('Reeks afgerond',
@@ -820,7 +959,7 @@
       [
         { label: 'Opnieuw', fn: reset },
         { label: 'Opnieuw, verborgen', fn: () => { setVis('hidden'); reset(); } },
-        { label: atEnd ? (S.surah.n < 114 ? 'Volgende surah' : 'Sluiten') : 'Volgende ayat', primary: true, fn: next }
+        { label: isPage ? (atEnd ? 'Sluiten' : (size > 1 ? "Volgende pagina's" : 'Volgende pagina')) : atEnd ? (S.surah.n < 114 ? 'Volgende surah' : 'Sluiten') : 'Volgende ayat', primary: true, fn: next }
       ]);
   }
 
@@ -1423,7 +1562,7 @@
     updateDock();
   }
   function markPlaying() {
-    S.ayahs.forEach((a, i) => a.el.classList.toggle('playing', play.on && i === play.ai));
+    S.ayahs.forEach((a, i) => (a.els || [a.el]).forEach(el => el.classList.toggle('playing', play.on && i === play.ai)));
     if (play.on && S.ayahs[play.ai]) S.ayahs[play.ai].el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
@@ -1468,18 +1607,84 @@
     try { S.ayat = await loadSurahText(n); }
     catch (e) { setStatus(`De tekst kon niet geladen worden. Controleer je internetverbinding. (${e.message})`, true); return; }
     S.surah = meta; S.from = from; S.to = to;
+    S.view = 'ayah'; settings.view = 'ayah'; saveSettings(); updateUnitUi();
+    S.items = S.ayat.filter(a => a.num >= from && a.num <= to).map(a => ({ ...a, sn: n }));
     heardFinal = ''; showHeard('', '');
     build();
     renderStats();
   }
 
+  // Oefenen per mushaf-pagina (Madani, 604 pagina's). Een pagina kan meerdere surahs bevatten.
+  async function loadPages(from, to, keepGuide) {
+    if (!keepGuide && G) endGuide();
+    stopListening(); stopAudio();
+    from = clamp(from | 0 || 1, 1, 604);
+    to = clamp(to | 0 || from, from, Math.min(604, from + 3)); // maximaal 4 pagina's tegelijk
+    Object.assign(settings, { view: 'page', page: from, pageTo: to }); saveSettings();
+    S.view = 'page'; updateUnitUi();
+    $('#fromPage').value = from; $('#toPage').value = to;
+    setStatus('Pagina laden…');
+    const items = [];
+    let juz = null;
+    try {
+      for (let pg = from; pg <= to; pg++) {
+        const data = await loadPageData(pg);
+        if (juz == null) juz = data.juz;
+        for (const v of data.v) {
+          const [sn, num] = v.k.split(':').map(Number);
+          const ayat = await loadSurahText(sn);
+          const a = ayat[num - 1];
+          if (a) items.push({ ...a, sn, pg, qc: v.w });
+        }
+      }
+    } catch (e) { setStatus(`De pagina kon niet geladen worden. Controleer je internetverbinding. (${e.message})`, true); return; }
+    if (!items.length) { setStatus('Geen tekst gevonden voor deze pagina.', true); return; }
+    S.items = items;
+    S.pageFrom = from; S.pageTo = to;
+    if (!PAGE_STARTS) loadPageStarts().then(renderStats).catch(() => {}); // voor herhalen per pagina
+    S.surah = S.list[items[0].sn - 1];
+    S.from = items[0].num; S.to = items.filter(a => a.sn === items[0].sn).slice(-1)[0].num;
+    $('#surahSel').value = S.surah.n;
+    const names = [...new Set(items.map(a => a.sn))].map(n => S.list[n - 1]);
+    $('#surahAr').textContent = names.map(x => x.ar).join(' · ');
+    $('#surahMeta').textContent = `Pagina ${from}${to > from ? '–' + to : ''} van 604 · juz ${juz} · ${names.map(x => x.en).join(', ')}`;
+    heardFinal = ''; showHeard('', '');
+    build();
+    renderStats();
+  }
+
+  function updateUnitUi() {
+    const page = S.view === 'page';
+    document.querySelectorAll('#unitSeg button').forEach(b => b.setAttribute('aria-checked', b.dataset.u === (page ? 'page' : 'ayah')));
+    $('#ayahFields').hidden = page;
+    $('#pageFields').hidden = !page;
+    $('#pageNav').hidden = !page;
+  }
+
   function wire() {
-    $('#surahSel').addEventListener('change', e => {
+    $('#surahSel').addEventListener('change', async e => {
       const meta = S.list[e.target.value - 1];
-      loadRange(meta.n, 1, Math.min(meta.count, 7));
+      if (S.view === 'page') { // naar de pagina waar de surah begint
+        try { const ayat = await loadSurahText(meta.n); loadPages(ayat[0].pg, ayat[0].pg); } catch { /* foutmelding via loadPages */ }
+      } else loadRange(meta.n, 1, Math.min(meta.count, 7));
     });
-    $('#loadBtn').addEventListener('click', () => loadRange(+$('#surahSel').value, +$('#fromAyah').value, +$('#toAyah').value));
-    for (const id of ['#fromAyah', '#toAyah']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('#loadBtn').click(); });
+    $('#loadBtn').addEventListener('click', () => S.view === 'page'
+      ? loadPages(+$('#fromPage').value, +$('#toPage').value)
+      : loadRange(+$('#surahSel').value, +$('#fromAyah').value, +$('#toAyah').value));
+    for (const id of ['#fromAyah', '#toAyah', '#fromPage', '#toPage']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('#loadBtn').click(); });
+    document.querySelectorAll('#unitSeg button').forEach(b => b.addEventListener('click', async () => {
+      if (b.dataset.u === 'page' && S.view !== 'page') {
+        // naar de pagina van de ayah waar je nu bent
+        const a = S.items && (S.items[(S.words[S.p] || {}).ai] || S.items[0]);
+        loadPages(a && a.pg ? a.pg : 1, a && a.pg ? a.pg : 1);
+      } else if (b.dataset.u === 'ayah' && S.view === 'page') {
+        const a = S.items[0];
+        const last = S.items.filter(x => x.sn === a.sn).slice(-1)[0];
+        loadRange(a.sn, a.num, last.num);
+      }
+    }));
+    $('#prevPage').addEventListener('click', () => { if (S.pageFrom > 1) { const n = S.pageTo - S.pageFrom + 1; const f = Math.max(1, S.pageFrom - n); loadPages(f, f + n - 1); } });
+    $('#nextPage').addEventListener('click', () => { if (S.pageTo < 604) { const n = S.pageTo - S.pageFrom + 1; loadPages(S.pageTo + 1, Math.min(604, S.pageTo + n)); } });
     document.querySelectorAll('#visSeg button').forEach(b => b.addEventListener('click', () => setVis(b.dataset.v)));
     for (const k of ['reciter', 'repeat', 'speed', 'lang', 'engine']) {
       $('#' + k).value = settings[k];
@@ -1524,8 +1729,20 @@
     });
 
     // Leermodus en herhaalschema
-    $('#learnBtn').addEventListener('click', () => { if (S.surah) startGuide(S.surah.n, S.from, S.to, false); });
-    $('#knownBtn').addEventListener('click', () => { if (S.surah) markKnown(S.surah.n, S.from, S.to); });
+    $('#learnBtn').addEventListener('click', () => {
+      if (!S.surah) return;
+      if (S.view === 'page' && new Set(S.items.map(a => a.sn)).size > 1) { toast('Stap voor stap leren werkt per surah. Kies een surah of schakel naar Ayat.', 'warn'); return; }
+      startGuide(S.surah.n, S.from, S.to, false);
+    });
+    $('#knownBtn').addEventListener('click', () => {
+      if (!S.surah) return;
+      if (S.view === 'page') { // alle ayat op de pagina('s), per surah
+        for (const sn of new Set(S.items.map(a => a.sn))) {
+          const nums = S.items.filter(a => a.sn === sn).map(a => a.num);
+          markKnown(sn, Math.min(...nums), Math.max(...nums));
+        }
+      } else markKnown(S.surah.n, S.from, S.to);
+    });
     $('#gSkip').addEventListener('click', guideNext);
     $('#gStop').addEventListener('click', () => { stopListening(); stopAudio(); endGuide(); });
     $('#planEdit').addEventListener('click', openPlanDialog);
@@ -1580,11 +1797,12 @@
     }
     renderStats();
     backupReminder();
-    loadRange(settings.surah, settings.from, settings.to);
+    if (settings.view === 'page') loadPages(settings.page || 1, settings.pageTo || settings.page || 1);
+    else loadRange(settings.surah, settings.from, settings.to);
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).
