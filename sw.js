@@ -1,6 +1,6 @@
 // Service worker: maakt de app installeerbaar en laat de tekst ook zonder internet werken.
 // Verhoog VERSION bij elke wijziging aan de app-bestanden.
-const VERSION = 'hifz-v18';
+const VERSION = 'hifz-v19';
 
 // Met deze twee headers is de pagina "cross-origin isolated": dan mag het spraakmodel meerdere
 // processorkernen gebruiken (veel sneller). 'credentialless' laat lettertypen, audio en de
@@ -37,12 +37,17 @@ self.addEventListener('fetch', e => {
   if (url.origin === location.origin && url.pathname.includes('/models/')) return;
 
   // App-bestanden: eerst het netwerk (zodat updates meteen binnenkomen), anders uit de cache.
+  // Antwoordt de server niet binnen 4 s (haperend mobiel netwerk), dan de opgeslagen versie gebruiken.
   if (url.origin === location.origin) {
-    e.respondWith(
-      fetch(req, { cache: 'no-cache' }) // altijd even bij de server checken: updates komen direct binnen
-        .then(res => { if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); } return isolate(res); })
-        .catch(() => caches.match(req, { ignoreSearch: true }).then(r => r || caches.match('index.html')).then(isolate))
-    );
+    const fromCache = () => caches.match(req, { ignoreSearch: true });
+    const net = fetch(req, { cache: 'no-cache' }) // altijd even bij de server checken
+      .then(res => { if (res.ok) { const copy = res.clone(); caches.open(VERSION).then(c => c.put(req, copy)); } return isolate(res); });
+    e.respondWith(new Promise(resolve => {
+      let done = false;
+      const finish = r => { if (!done && r) { done = true; resolve(r); } };
+      net.then(finish, () => fromCache().then(r => r || caches.match('index.html')).then(r => finish(isolate(r))));
+      setTimeout(() => fromCache().then(r => { if (r) finish(isolate(r)); }), 4000);
+    }));
     return;
   }
 
