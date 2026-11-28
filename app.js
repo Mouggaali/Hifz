@@ -1264,7 +1264,7 @@
         if (speech) { v.speaking = true; v.seg = v.pre.splice(0); v.silent = 0; v.voiced = 1; v.sinceStream = 0; v.segId = (v.segId || 0) + 1; }
       } else {
         v.seg.push(frame);
-        if (speech) { v.silent = 0; v.voiced++; } else v.silent++;
+        if (speech) { if (v.silent > 0) v.lastGap = v.silent; v.silent = 0; v.voiced++; } else v.silent++;
         const fresh = (v.voiced - (v.overlapVoiced || 0)) * 30;
         // Na een knip is het restje vaak alleen het staartje van het laatste woord: dat mag de pauze al
         // afsluiten. Zonder nieuwe spraak het restje weggooien, zodat de volgende ayah een nieuw stuk wordt.
@@ -1272,7 +1272,11 @@
         if (v.silent * 30 >= PAUSE_MS && fresh >= minFresh) flushSegment(false);
         else if (v.silent * 30 >= PAUSE_MS && v.afterSplit) discardSegment();
         else if (v.silent * 30 >= LONG_GAP_MS) { if (fresh >= 250) flushSegment(false); else discardSegment(); } // lang stil: einde, of ruis
-        else if (v.seg.length * 30 >= MAX_MS) splitAtQuietest(thr);
+        // Lang stuk: knippen bij het eerstvolgende adempauzetje waarna je verder reciteert (een natuurlijke
+        // grens). Wordt de stilte een echte pauze, dan sluit die het stuk af (met hergebruik). Alleen na
+        // 9 s zonder enige stilte geforceerd knippen.
+        else if (v.seg.length * 30 >= MAX_MS && ((speech && v.lastGap >= 2) || v.seg.length * 30 >= MAX_MS + 3000)) splitAtQuietest(thr);
+        if (speech) v.lastGap = 0;
         // tussenstand tijdens het reciteren (zie streamPreview)
         if (v.speaking && !M.holdQueue) {
           if (!speech && v.silent * 30 === SPEC_MS && fresh >= minFresh) { v.sinceStream = 0; if (M.busy) M.wantSpec = v.segId; else streamPreview(true); }
