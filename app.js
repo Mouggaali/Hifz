@@ -1094,9 +1094,9 @@
     if (D.juzs) {
       const a = S.items && S.items[0];
       jz = a ? juzOf(a.sn, a.num) : null;
-      if (jz) { const c = D.juzs[jz - 1]; const n = c.new; out.push([`Juz ${jz}`, n ? `nog ${n} ayat · klaar rond ${fmt(when(n))}` : 'helemaal geleerd ✓']); }
+      if (jz) { const c = D.juzs[jz - 1]; const n = c.new; out.push([`Juz ${jz}`, n ? `nog ${n} ayat${when(n) ? ' · klaar rond ' + fmt(when(n)) : ''}` : 'helemaal geleerd ✓']); }
     }
-    out.push(['Hele Koran', left ? `nog ${left} ayat · klaar rond ${fmt(when(left))}` : 'helemaal geleerd ✓']);
+    out.push(['Hele Koran', left ? `nog ${left} ayat${when(left) ? ' · klaar rond ' + fmt(when(left)) : ''}` : 'helemaal geleerd ✓']);
     return { rate, basis, out };
   }
 
