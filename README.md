@@ -9,6 +9,7 @@ Een web-app om de Koran te memoriseren. Je reciteert uit je hoofd terwijl de app
 - **Meeluisteren** met de spraakherkenning van de browser (Chrome of Edge; op Android in Chrome).
 - **Proef: Tarteel-model op je eigen apparaat.** Kies bij Herkenning het Koran-spraakmodel van Tarteel ([whisper-tiny-ar-quran](models/whisper-tiny-ar-quran-v2/README.md), Apache-2.0, ongeveer 65 MB). Het draait in je browser en je stem verlaat je apparaat niet. In plaats van vrij te raden wat je zei, **controleert** het per stukje welke van de verwachte woorden erin zitten (zie hieronder).
 - **Tekst tonen of verbergen:** zichtbaar, alleen het eerste woord, of helemaal verborgen.
+- **Oefenen per mushaf-pagina:** de Madani-mushaf (604 pagina's, 15 regels) met dezelfde regelindeling als op papier, surah-koppen en bismillah, ook als een pagina meerdere surahs bevat. Herhalen in het dagplan gaat dan per pagina. Regelindeling: [quran.com API](https://api.quran.com).
 - **Stap voor stap leren:** luisteren, meelezen, met hints, uit het hoofd, en daarna de ayat aan elkaar.
 - **Herhaalschema:** de app plant zelf wanneer je een ayah herhaalt. Ayat met fouten komen snel terug, foutloze steeds later.
 - **Dagplan:** nieuw leren, recent geleerd herhalen en oude stof herhalen.
