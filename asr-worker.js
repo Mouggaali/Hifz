@@ -53,6 +53,14 @@ async function handle(m) {
     } catch (err) {
       self.postMessage({ type: 'verified', id: m.id, error: String((err && err.message) || err) });
     }
+  } else if (m.type === 'transcribe') {
+    try {
+      const v = await load(m.model);
+      const text = await v.transcribe(m.audio);
+      self.postMessage({ type: 'transcribed', id: m.id, text });
+    } catch (err) {
+      self.postMessage({ type: 'transcribed', id: m.id, text: '', error: String((err && err.message) || err) });
+    }
   } else if (m.type === 'prefetch') {
     // basislijn voor het volgende venster alvast berekenen terwijl je reciteert
     try { const v = await load(m.model); await v.prefetch(m.units, m.context || ''); } catch { /* niet erg */ }

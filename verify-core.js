@@ -96,7 +96,16 @@ export async function createVerifier(T, name, { device = 'wasm', progress_callba
     return r;
   }
 
+  // Vrij uitschrijven wat er gezegd is (gebruikt om te zoeken waar in de Koran je bent, bijv. bij
+  // een mutashabiha). Plafond op het aantal tokens: ~7 per seconde is normaal.
+  async function transcribe(audio) {
+    const input_features = await features(audio);
+    const max_new_tokens = Math.min(220, Math.ceil(audio.length / 16000 * 12) + 12);
+    const out = await model.generate({ inputs: input_features, language: 'arabic', task: 'transcribe', max_new_tokens });
+    return tokenizer.batch_decode(out, { skip_special_tokens: true })[0] || '';
+  }
+
   // eenmalig opwarmen zodat de eerste echte opname niet extra lang duurt
   await verify(new Float32Array(16000), ['بِسْمِ'], '', { withBaseline: false });
-  return { verify, prefetch: (units, context = '') => baseline(units, context) };
+  return { verify, transcribe, prefetch: (units, context = '') => baseline(units, context) };
 }

@@ -139,22 +139,27 @@
 
   // Begin-ayah van elke mushaf-pagina (604), voor "op welke pagina staat deze ayah?".
   let PAGE_STARTS = store.get('hifz:pagestarts', null);
+  let JUZ_STARTS = store.get('hifz:juzstarts', null);
   async function loadPageStarts() {
-    if (PAGE_STARTS) return PAGE_STARTS;
+    if (PAGE_STARTS && JUZ_STARTS) return PAGE_STARTS;
     const d = await getJSON(API + '/meta');
     PAGE_STARTS = d.pages.references.map(r => [r.surah, r.ayah]);
+    JUZ_STARTS = d.juzs.references.map(r => [r.surah, r.ayah]);
     store.set('hifz:pagestarts', PAGE_STARTS);
+    store.set('hifz:juzstarts', JUZ_STARTS);
     return PAGE_STARTS;
   }
-  function pageOf(s, a) {
-    let lo = 0, hi = PAGE_STARTS.length - 1;
+  function startIndexOf(starts, s, a) {
+    let lo = 0, hi = starts.length - 1;
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
-      const [ms, ma] = PAGE_STARTS[mid];
+      const [ms, ma] = starts[mid];
       if (ms < s || (ms === s && ma <= a)) lo = mid; else hi = mid - 1;
     }
     return lo + 1;
   }
+  const pageOf = (s, a) => startIndexOf(PAGE_STARTS, s, a);
+  const juzOf = (s, a) => startIndexOf(JUZ_STARTS, s, a);
 
   // Regelindeling van een mushaf-pagina (Madani, 15 regels) van quran.com: per ayah de regel van elk woord.
   const QC = 'https://api.quran.com/api/v4';
@@ -317,9 +322,11 @@
       S.ayahs.push(A);
     });
     S.status = S.words.map(() => 'pending');
+    S.wordScore = [];
     S.p = 0; S.mism = 0; S.finished = false;
     render();
     if (pageView) fitPage();
+    if (Q.ayat) decorateSimilar(); else loadQuranIndex().then(decorateSimilar).catch(() => { /* zonder index geen ≈ */ });
   }
 
   // Pagina passend maken: lettergrootte zo dat elke regel op de breedte past; regels die veel korter
@@ -376,7 +383,8 @@
       // 2. de herkenning knipte één woord in tweeën
       if (i + 1 < words.length && same(w + words[i + 1], E[p].n)) { st[p] = 'ok'; p++; i += 2; mism = 0; continue; }
       // 3. de herkenning plakte twee woorden aan elkaar
-      if (p + 1 < N && same(w, E[p].n + E[p + 1].n)) { st[p] = st[p + 1] = 'ok'; p += 2; i++; mism = 0; continue; }
+      // 3b. niet als het alleen het volgende woord is: dan is het huidige woord overgeslagen of verkeerd
+      if (p + 1 < N && !same(w, E[p + 1].n) && same(w, E[p].n + E[p + 1].n)) { st[p] = st[p + 1] = 'ok'; p += 2; i++; mism = 0; continue; }
       // 4. herhaling van het vorige woord: negeren
       if (p > 0 && same(w, E[p - 1].n)) { i++; continue; }
       // 5. woorden overgeslagen of verkeerd gezegd
@@ -437,8 +445,11 @@
   function commit(t) {
     if (!S.words.length || S.finished) return;
     showHeard(t, '');
-    const r = align(cleanWords(t), S.status, S.p, S.mism, true);
+    const words = cleanWords(t), before = S.p;
+    const r = align(words, S.status, S.p, S.mism, true);
     S.p = r.p; S.mism = r.mism;
+    // Meeste woorden pasten niet: misschien reciteer je een gelijkende ayah elders (mutashabiha).
+    if (words.length >= 3 && S.p - before < words.length / 2) checkElsewhere(words);
     afterProgress();
     render();
   }
@@ -477,30 +488,79 @@
   const today = () => dkey(new Date());
   const getProgress = () => store.get('hifz:progress', { days: {}, ayat: {} });
 
-  function recordAyah(ai) {
-    const a = S.ayahs[ai];
+  // Vastleggen per ayah. Wat er vóór stond wordt bewaard (a.snap), zodat een correctie ("Dit was
+  // goed" / "Dit was fout") het precies kan terugdraaien en opnieuw berekenen.
+  function commitRecord(a, P, hidden, day) {
     const st = S.status.slice(a.start, a.end);
     const err = st.filter(s => s === 'err').length;
     const hints = st.filter(s => s === 'hint').length + a.peeks;
     const perfect = err + hints === 0;
-    const P = getProgress();
     const key = a.sn + ':' + a.num;
+    const prev = P.ayat[key] ? JSON.parse(JSON.stringify(P.ayat[key])) : null;
     const r = P.ayat[key] || { c: 0, e: 0, le: 0, m: 0 };
-    r.c++; r.e += err; r.le = err + hints; r.l = today();
-    const hidden = effVis() === 'hidden';
+    r.c++; r.e += err; r.le = err + hints; r.l = day;
     if (hidden && perfect) r.m = 1; else if (!perfect) r.m = 0;
     // Alleen opzeggen uit het hoofd telt mee voor het herhaalschema.
     if (hidden) srsUpdate(r, err, hints);
     P.ayat[key] = r;
-    const d = P.days[today()] || { a: 0, w: 0, e: 0 };
+    const d = P.days[day] || { a: 0, w: 0, e: 0 };
     d.a++; d.w += st.length; d.e += err;
-    P.days[today()] = d;
-    store.set('hifz:progress', P);
+    P.days[day] = d;
+    a.snap = { key, prev, day, hidden, w: st.length, e: err };
     a.result = { err, hints };
+    return { err, hints, perfect };
+  }
+  function undoRecord(a, P) {
+    const sn = a.snap;
+    if (!sn) return;
+    if (sn.prev) P.ayat[sn.key] = sn.prev; else delete P.ayat[sn.key];
+    const d = P.days[sn.day];
+    if (d) { d.a = Math.max(0, d.a - 1); d.w = Math.max(0, d.w - sn.w); d.e = Math.max(0, d.e - sn.e); }
+    a.snap = null;
+  }
+  function recordAyah(ai) {
+    const a = S.ayahs[ai];
+    const P = getProgress();
+    const { err, hints, perfect } = commitRecord(a, P, effVis() === 'hidden', today());
+    store.set('hifz:progress', P);
     renderStats();
     if (G) return; // de leermodus geeft zelf feedback per stap
     if (perfect) toast(`Ayah ${a.num} foutloos ✓`);
     else toast(`Ayah ${a.num}: ${err} fout${err === 1 ? '' : 'en'}${hints ? `, ${hints} hint${hints === 1 ? '' : 's'}` : ''}`, 'warn');
+  }
+
+  // "Dit was goed" / "Dit was fout": een al beoordeeld woord omzetten en de ayah opnieuw vastleggen.
+  function correctWord(i, to, { learn = true } = {}) {
+    const w = S.words[i];
+    if (!w) return;
+    const from = S.status[i];
+    S.status[i] = to;
+    const a = S.ayahs[w.ai];
+    if (a.done && a.snap) {
+      const P = getProgress();
+      const { hidden, day } = a.snap;
+      undoRecord(a, P);
+      commitRecord(a, P, hidden, day);
+      store.set('hifz:progress', P);
+    }
+    // Tarteel-model: leren van correcties (drempel voorzichtig persoonlijk maken)
+    let learned = null;
+    if (learn && isModel() && S.wordScore && S.wordScore[i] != null) {
+      const list = to === 'ok' ? 'tCorr' : 'tMiss';
+      settings[list] = (settings[list] || []).concat(S.wordScore[i]).slice(-30);
+      learned = list;
+      updatePersonalThr();
+      saveSettings();
+    }
+    render();
+    renderStats();
+    toast(to === 'ok' ? `"${w.d}" goed gerekend` : `"${w.d}" als fout gemarkeerd`, to === 'ok' ? '' : 'warn', {
+      label: 'Ongedaan maken',
+      fn: () => {
+        if (learned) { settings[learned].pop(); updatePersonalThr(); saveSettings(); }
+        correctWord(i, from, { learn: false });
+      }
+    });
   }
 
   function streak(days) {
@@ -853,6 +913,300 @@
     $('#gBar').style.width = (100 * G.i / G.steps.length) + '%';
   }
 
+  /* ---------- Mutashabihat: ayat die op elkaar lijken ---------- */
+  // Index van woordparen over de hele Koran (quran-simple-clean, zonder tashkeel). Gelijkenis tussen
+  // twee ayat = aantal gedeelde woordparen / woordparen van de kortste.
+  const Q = { ayat: null, index: null, byKey: null, p: null };
+  const bigramsOf = words => { const w = words.map(noAlef), b = new Set(); for (let i = 0; i + 1 < w.length; i++) b.add(w[i] + ' ' + w[i + 1]); return b; };
+  function loadQuranIndex() {
+    if (Q.p) return Q.p;
+    Q.p = (async () => {
+      const d = await getJSON(`${API}/quran/quran-simple-clean`);
+      const ayat = [], index = new Map();
+      for (const su of d.surahs) for (const a of su.ayahs) {
+        let w = a.text.replace(/﻿/g, '').split(/\s+/).map(norm).filter(Boolean);
+        if (a.numberInSurah === 1 && su.number !== 1 && su.number !== 9 && w.length > 4 && BISM.every((b, i) => w[i] === b)) w = w.slice(4);
+        const id = ayat.length, bg = bigramsOf(w);
+        ayat.push({ s: su.number, a: a.numberInSurah, w, bg });
+        for (const b of bg) { let l = index.get(b); if (!l) index.set(b, l = []); l.push(id); }
+      }
+      Q.ayat = ayat; Q.index = index; Q.byKey = new Map(ayat.map((x, i) => [x.s + ':' + x.a, i]));
+      return Q;
+    })().catch(e => { Q.p = null; throw e; });
+    return Q.p;
+  }
+  function sharedCounts(bg) {
+    const n = new Map();
+    for (const b of bg) for (const id of (Q.index.get(b) || [])) n.set(id, (n.get(id) || 0) + 1);
+    return n;
+  }
+  // Langste reeks woorden die twee ayat letterlijk gemeen hebben (op genormaliseerde woorden).
+  function longestRun(x, y) {
+    const a = x.map(noAlef), b = y.map(noAlef);
+    let best = 0, prev = new Array(b.length + 1).fill(0);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = new Array(b.length + 1).fill(0);
+      for (let j = 1; j <= b.length; j++) if (a[i - 1] === b[j - 1]) { cur[j] = prev[j - 1] + 1; if (cur[j] > best) best = cur[j]; }
+      prev = cur;
+    }
+    return best;
+  }
+  // Mutashabihat: ayat die letterlijk gelijk zijn, of een zin van minstens 5 woorden delen die ≥ 40%
+  // van de kortste ayah is (een gangbaar slot als "الحمد لله رب العالمين" telt dus niet).
+  function similarAyat(s, a) {
+    if (!Q.ayat) return [];
+    const id = Q.byKey.get(s + ':' + a), x = Q.ayat[id];
+    if (!x || x.w.length < 3) return [];
+    const out = [];
+    for (const [j, n] of sharedCounts(x.bg)) {
+      if (j === id || n < 2) continue;
+      const y = Q.ayat[j], run = longestRun(x.w, y.w);
+      const same = run === x.w.length && run === y.w.length; // letterlijk dezelfde ayah (bijv. 55:13 en 55:16)
+      if (same || (run >= 5 && run / Math.min(x.w.length, y.w.length) >= 0.4)) out.push({ s: y.s, a: y.a, run, score: run / Math.min(x.w.length, y.w.length) });
+    }
+    return out.sort((p, q) => q.run - p.run || q.score - p.score).slice(0, 5);
+  }
+  // Waar in de Koran passen deze (gehoorde) woorden het best? -> [{ id, s, a, score }]
+  function searchWords(words) {
+    const bg = bigramsOf(words);
+    if (!Q.ayat || bg.size < 2) return { bg, res: [] };
+    const res = [...sharedCounts(bg)].map(([id, n]) => ({ id, s: Q.ayat[id].s, a: Q.ayat[id].a, score: n / bg.size })).sort((p, q) => q.score - p.score);
+    return { bg, res };
+  }
+  // Afgedwaald naar een andere (gelijkende) ayah? Vergelijk met de verwachte ayah en de volgende.
+  let lastMutWarn = 0;
+  function checkElsewhere(words) {
+    if (!Q.ayat || !S.words.length || words.length < 3 || Date.now() - lastMutWarn < 10000) return false;
+    const { bg, res } = searchWords(words);
+    if (!res.length) return false;
+    const cur = S.words[Math.min(S.p, S.words.length - 1)];
+    const ai = cur ? cur.ai : 0;
+    const expected = [S.ayahs[ai], S.ayahs[ai + 1]].filter(Boolean).map(A => Q.byKey.get(A.sn + ':' + A.num));
+    const expScore = Math.max(0, ...res.filter(r => expected.includes(r.id)).map(r => r.score));
+    const best = res.find(r => !expected.includes(r.id));
+    if (!best || best.score < 0.6 || best.score - expScore < 0.25) return false;
+    lastMutWarn = Date.now();
+    const here = S.ayahs[ai];
+    toast(`Let op: dit is ${surahEn(best.s)} ${best.s}:${best.a}. Je zit in ${surahEn(here.sn)} ${here.sn}:${here.num}; ga verder bij het omlijnde woord.`, 'warn', {
+      label: 'Toon beide',
+      fn: () => showSimilarDialog(here.sn, here.num, [{ s: best.s, a: best.a, score: best.score }], true)
+    });
+    return true;
+  }
+  function showSimilarDialog(s, a, list, fromRecitation) {
+    showDialog(fromRecitation ? 'Mutashabiha' : `Lijkt op ${surahEn(s)} ${s}:${a}`, [],
+      [fromRecitation ? `Je reciteerde iets dat bijna gelijk is aan een andere ayah. Je bent nu bij ${surahEn(s)} ${s}:${a}.` : 'Deze ayat lijken sterk op elkaar. Let op waar ze verschillen.',
+       ...list.map(x => ({ l: `${surahEn(x.s)} ${x.s}:${x.a}`, v: x.run ? `zelfde zin van ${x.run} woorden` : `${Math.round(100 * x.score)}% gelijk` }))],
+      [...list.slice(0, 3).map(x => ({ label: `Open ${x.s}:${x.a}`, fn: () => loadRange(x.s, Math.max(1, x.a - 1), Math.min(S.list[x.s - 1].count, x.a + 1)) })),
+       { label: 'Sluiten', primary: true, fn: () => {} }]);
+  }
+  // ≈-knopjes bij ayat die op een andere ayah lijken.
+  function decorateSimilar() {
+    if (!Q.ayat || !S.ayahs.length || !document.createElement) return;
+    for (const A of S.ayahs) {
+      const list = similarAyat(A.sn, A.num);
+      if (!list.length || A.simEl) continue;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'sim-mark';
+      b.textContent = '≈';
+      b.title = 'Lijkt op: ' + list.map(x => `${x.s}:${x.a}`).join(', ');
+      b.onclick = ev => { ev.stopPropagation && ev.stopPropagation(); showSimilarDialog(A.sn, A.num, list, false); };
+      const host = A.els[A.els.length - 1];
+      if (host) host.appendChild(b);
+      A.simEl = b;
+    }
+  }
+
+  /* ---------- Overzicht van je voortgang ---------- */
+  // Sterkte per ayah: zwak (recente fout of lage groeifactor), sterk (lange pauze, geen fout), bezig.
+  function strength(r) {
+    if (!r || !r.learned) return 'new';
+    if ((r.le || 0) > 0 || (r.ease && r.ease < 2.0)) return 'weak';
+    if ((r.int || 0) >= 14) return 'strong';
+    return 'busy';
+  }
+  // Globale index (0..6235) van een ayah, en omgekeerd, op basis van de aantallen per surah.
+  function cumCounts() { const c = [0]; for (const x of S.list) c.push(c[c.length - 1] + x.count); return c; }
+  function overviewData() {
+    const P = getProgress();
+    const cum = cumCounts(), total = cum[cum.length - 1];
+    const gidx = (sn, a) => cum[sn - 1] + a - 1;
+    const st = new Array(total).fill('new');
+    for (const [k, r] of Object.entries(P.ayat)) {
+      const [sn, a] = k.split(':').map(Number);
+      if (sn >= 1 && sn <= 114 && a >= 1 && a <= S.list[sn - 1].count) st[gidx(sn, a)] = strength(r);
+    }
+    const group = starts => starts.map((x, i) => {
+      const from = gidx(x[0], x[1]), to = i + 1 < starts.length ? gidx(starts[i + 1][0], starts[i + 1][1]) : total;
+      const c = { new: 0, busy: 0, strong: 0, weak: 0, total: to - from, from, to };
+      for (let g = from; g < to; g++) c[st[g]]++;
+      return c;
+    });
+    const surahs = S.list.map(x => {
+      const c = { new: 0, busy: 0, strong: 0, weak: 0, total: x.count, m: 0 };
+      for (let a = 1; a <= x.count; a++) { c[st[gidx(x.n, a)]]++; if ((P.ayat[x.n + ':' + a] || {}).m) c.m++; }
+      return c;
+    });
+    return { P, st, total, surahs, juzs: JUZ_STARTS ? group(JUZ_STARTS) : null, pages: PAGE_STARTS ? group(PAGE_STARTS) : null };
+  }
+  const learnedOf = c => c.busy + c.strong + c.weak;
+
+  function bar(c) {
+    const el = document.createElement('div');
+    el.className = 'ov-bar';
+    for (const k of ['strong', 'busy', 'weak']) {
+      if (!c[k]) continue;
+      const i = document.createElement('i');
+      i.className = 'ov-' + k;
+      i.style.width = (100 * c[k] / c.total) + '%';
+      el.appendChild(i);
+    }
+    return el;
+  }
+  function row(title, sub, c, onClick) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ov-row';
+    b.innerHTML = '<span class="ov-t"></span><span class="ov-s"></span>';
+    b.firstChild.textContent = title;
+    b.children[1].textContent = sub;
+    b.appendChild(bar(c));
+    if (onClick) b.onclick = onClick; else b.disabled = true;
+    return b;
+  }
+
+  // Prognose: tempo = gemiddeld aantal nieuw geleerde ayat per dag (laatste 14 dagen), anders het plan.
+  function forecast(D) {
+    let sum = 0;
+    for (let k = 0; k < 14; k++) { const d = new Date(); d.setDate(d.getDate() - k); sum += ((D.P.days[dkey(d)] || {}).n || 0); }
+    let rate = sum / 14, basis = 'je tempo van de afgelopen 2 weken';
+    const p = settings.plan;
+    if (rate < 0.1 && p) {
+      rate = p.unit === 'page' ? (D.total / 604) / p.parts : p.perDay;
+      basis = 'je plan';
+    }
+    const left = D.total - D.st.filter(x => x !== 'new').length;
+    const when = n => { if (rate < 0.1) return null; const d = new Date(); d.setDate(d.getDate() + Math.ceil(n / rate)); return d; };
+    const fmt = d => d ? d.toLocaleDateString('nl-NL', { day: 'numeric', month: 'long', year: 'numeric' }) : '—';
+    const out = [];
+    let jz = null;
+    if (D.juzs) {
+      const a = S.items && S.items[0];
+      jz = a ? juzOf(a.sn, a.num) : null;
+      if (jz) { const c = D.juzs[jz - 1]; const n = c.new; out.push([`Juz ${jz}`, n ? `nog ${n} ayat · klaar rond ${fmt(when(n))}` : 'helemaal geleerd ✓']); }
+    }
+    out.push(['Hele Koran', left ? `nog ${left} ayat · klaar rond ${fmt(when(left))}` : 'helemaal geleerd ✓']);
+    return { rate, basis, out };
+  }
+
+  let ovTab = 'kalender';
+  async function openOverview() {
+    try { await loadPageStarts(); } catch { /* zonder juz/pagina-indeling: alleen kalender en surahs */ }
+    renderOverview();
+    const dlg = $('#overview');
+    if (typeof dlg.showModal === 'function' && !dlg.open) dlg.showModal();
+  }
+  function renderOverview() {
+    const D = overviewData();
+    const learned = D.st.filter(x => x !== 'new').length, strong = D.st.filter(x => x === 'strong').length, weak = D.st.filter(x => x === 'weak').length;
+    $('#ovKpis').innerHTML = '';
+    for (const [v, l] of [[learned, `van ${D.total} ayat geleerd`], [strong, 'sterk'], [weak, 'zwak'], [streak(D.P.days), 'dagen op rij']]) {
+      const d = document.createElement('div');
+      d.innerHTML = '<strong></strong><span></span>';
+      d.firstChild.textContent = v; d.lastChild.textContent = l;
+      $('#ovKpis').appendChild(d);
+    }
+    const f = forecast(D);
+    const fc = $('#ovForecast');
+    fc.innerHTML = '';
+    for (const [t, v] of f.out) { const li = document.createElement('li'); li.innerHTML = '<b></b> <span></span>'; li.firstChild.textContent = t + ':'; li.lastChild.textContent = v; fc.appendChild(li); }
+    const note = document.createElement('li');
+    note.className = 'ov-note';
+    note.textContent = f.rate >= 0.1 ? `Op basis van ${f.basis}: ongeveer ${f.rate.toFixed(1).replace('.', ',')} nieuwe ayat per dag.` : 'Nog geen tempo bekend: leer een paar dagen of maak een plan.';
+    fc.appendChild(note);
+    document.querySelectorAll('#ovTabs button').forEach(b => b.setAttribute('aria-checked', b.dataset.t === ovTab));
+    const box = $('#ovBody');
+    box.innerHTML = '';
+    if (ovTab === 'kalender') renderCalendar(box, D);
+    else if (ovTab === 'juz') renderJuzs(box, D);
+    else if (ovTab === 'surah') renderSurahs(box, D);
+    else renderPagesGrid(box, D);
+  }
+  function renderCalendar(box, D) {
+    const weeks = 20, grid = document.createElement('div');
+    grid.className = 'ov-cal';
+    const start = new Date(); start.setDate(start.getDate() - (weeks * 7 - 1) - ((start.getDay() + 6) % 7));
+    let best = 0, run = 0;
+    for (let k = 0; k < weeks * 7 + 7; k++) {
+      const d = new Date(start); d.setDate(start.getDate() + k);
+      if (d > new Date()) break;
+      const v = D.P.days[dkey(d)] || {};
+      const n = v.a || 0;
+      run = n ? run + 1 : 0; best = Math.max(best, run);
+      const c = document.createElement('i');
+      c.className = 'lv' + (n === 0 ? 0 : n < 5 ? 1 : n < 15 ? 2 : n < 30 ? 3 : 4);
+      c.title = `${d.toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short' })}: ${n} ayat gereciteerd${v.n ? `, ${v.n} nieuw` : ''}`;
+      grid.appendChild(c);
+    }
+    box.appendChild(grid);
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.textContent = `Elk vakje is een dag (kolommen = weken). Hoe donkerder, hoe meer ayat je die dag reciteerde. Langste reeks in deze periode: ${best} dagen.`;
+    box.appendChild(p);
+  }
+  function renderJuzs(box, D) {
+    if (!D.juzs) { box.innerHTML = '<p class="note">De juz-indeling kon niet geladen worden. Controleer je internet.</p>'; return; }
+    D.juzs.forEach((c, i) => {
+      const jz = i + 1;
+      box.appendChild(row(`Juz ${jz}`, `${learnedOf(c)}/${c.total}${c.weak ? ` · ${c.weak} zwak` : ''}`, c, () => {
+        // surahs in deze juz tonen
+        const list = document.createElement('div');
+        list.className = 'ov-sub';
+        const seen = new Set();
+        for (let g = c.from; g < c.to; g++) {
+          let sn = 1; const cum = cumCounts(); while (cum[sn] <= g) sn++;
+          if (seen.has(sn)) continue; seen.add(sn);
+          const sc = D.surahs[sn - 1], meta = S.list[sn - 1];
+          list.appendChild(row(`${sn}. ${meta.en}`, `${learnedOf(sc)}/${sc.total}`, sc, () => { $('#overview').close(); loadRange(sn, 1, Math.min(meta.count, 7)); }));
+        }
+        const prev = box.querySelector && box.querySelector('.ov-sub');
+        if (prev) prev.remove();
+        const btn = box.children[i];
+        if (btn && btn.after) btn.after(list); else box.appendChild(list);
+      }));
+    });
+  }
+  function renderSurahs(box, D) {
+    S.list.forEach((meta, i) => {
+      const c = D.surahs[i];
+      box.appendChild(row(`${meta.n}. ${meta.en}`, `${learnedOf(c)}/${c.total}${c.m ? ` · ${c.m} foutloos` : ''}${c.weak ? ` · ${c.weak} zwak` : ''}`, c, () => {
+        $('#overview').close();
+        loadRange(meta.n, 1, Math.min(meta.count, 7));
+      }));
+    });
+  }
+  function renderPagesGrid(box, D) {
+    if (!D.pages) { box.innerHTML = '<p class="note">De pagina-indeling kon niet geladen worden. Controleer je internet.</p>'; return; }
+    const grid = document.createElement('div');
+    grid.className = 'ov-pages';
+    D.pages.forEach((c, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      const l = learnedOf(c);
+      b.className = 'pg ' + (l === 0 ? 'pg-new' : c.weak ? 'pg-weak' : c.strong === c.total ? 'pg-strong' : l === c.total ? 'pg-done' : 'pg-part');
+      b.title = `Pagina ${i + 1}: ${l}/${c.total} geleerd${c.weak ? `, ${c.weak} zwak` : ''}`;
+      b.textContent = i + 1;
+      b.onclick = () => { $('#overview').close(); loadPages(i + 1, i + 1); };
+      grid.appendChild(b);
+    });
+    box.appendChild(grid);
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.textContent = 'Grijs: nog niet · licht: deels · groen: helemaal geleerd · donkergroen: helemaal sterk · rood: met zwakke ayat. Klik om de pagina te openen.';
+    box.appendChild(p);
+  }
+
   /* ---------- Back-up ---------- */
   const isDay = k => typeof k === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(k);
   const isAyahKey = k => /^\d{1,3}:\d{1,3}$/.test(k);
@@ -1120,6 +1474,16 @@
   // Test: 79% van de overgeslagen/verkeerde woorden valt eronder.
   let VERIFY_THR = -2.5;
   const VERIFY_THR_AFTER_ERR = -4.0;
+  // Persoonlijke drempel uit je correcties: woorden die je goed rekende (tCorr) laten hem iets zakken,
+  // woorden die je als fout markeerde (tMiss) iets stijgen. Altijd binnen −3,2…−2,2.
+  const quantile = (arr, q) => { const a = arr.slice().sort((x, y) => x - y); return a[Math.min(a.length - 1, Math.max(0, Math.floor(q * (a.length - 1))))]; };
+  function updatePersonalThr() {
+    let thr = -2.5;
+    const c = settings.tCorr || [], m = settings.tMiss || [];
+    if (c.length >= 5) thr = Math.min(thr, quantile(c, 0.2) - 0.2);
+    if (m.length >= 3) thr = Math.max(thr, quantile(m, 0.5) + 0.1);
+    VERIFY_THR = clamp(thr, -3.2, -2.2);
+  }
   function isModel() { return Object.prototype.hasOwnProperty.call(MODELS, settings.engine); }
   const curModel = () => (MODELS[settings.engine] || MODELS.tarteel).name;
   const curLabel = () => (MODELS[settings.engine] || MODELS.tarteel).label;
@@ -1164,6 +1528,10 @@
         M.state = 'error';
         modelStatus('Het model kon niet geladen worden: ' + m.message, 'warn');
         M.waiters.splice(0).forEach(w => w.fail(new Error(m.message)));
+      } else if (m.type === 'transcribed') {
+        // vrij uitgeschreven stukje: afgedwaald naar een gelijkende ayah?
+        const words = (m.text || '').split(/\s+/).map(norm).filter(Boolean);
+        if (S.listening && checkElsewhere(words) && S.words[S.p]) { S.status[S.p] = 'err'; render(); }
       } else if (m.type === 'verified') {
         M.busy = false;
         const job = M.job; M.job = null;
@@ -1357,6 +1725,9 @@
     if (start > 0 && end >= 0) toast('Je hebt een stuk overgeslagen; dat is rood gemarkeerd.', 'warn');
     if (end < 0) {
       M.carry2 = { u0: job.u0, audio: job.audio }; // bewaren en voor het volgende stukje plakken
+      if (Q.ayat && job.audio && job.audio.length > 16000 && Date.now() - lastMutWarn > 10000) {
+        M.worker.postMessage({ type: 'transcribe', id: M.nextId++, audio: job.audio.slice(), model: M.model });
+      }
       M.misses = (M.misses || 0) + 1;
       // Eén keer niets herkend gebeurt vaker (een restbrokje, ademhaling); pas bij de tweede keer melden.
       if (M.misses >= 2) {
@@ -1378,7 +1749,7 @@
       // daarvoor geldt een mildere drempel (test: onterecht rood van 33% naar 4%).
       const ok = scores[k] >= (prevErr ? VERIFY_THR_AFTER_ERR : VERIFY_THR);
       prevErr = !ok;
-      for (let i = u.start; i < u.end; i++) S.status[i] = ok ? 'ok' : 'err';
+      for (let i = u.start; i < u.end; i++) { S.status[i] = ok ? 'ok' : 'err'; S.wordScore[i] = scores[k]; }
       heard.push(u.text);
     }
     S.p = S.units[job.u0 + end].end;
@@ -1669,12 +2040,22 @@
     $('#playBtn').classList.toggle('on', play.on);
     $('#playLbl').textContent = play.on ? 'Pauze' : 'Luister';
   }
-  function toast(msg, kind) {
+  function toast(msg, kind, action) {
     const t = document.createElement('div');
-    t.className = 'toast' + (kind ? ' ' + kind : '');
-    t.textContent = msg;
+    t.className = 'toast' + (kind ? ' ' + kind : '') + (action ? ' has-action' : '');
+    const span = document.createElement('span');
+    span.textContent = msg;
+    t.appendChild(span);
+    if (action) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'toast-btn';
+      b.textContent = action.label;
+      b.onclick = () => { t.remove(); action.fn(); };
+      t.appendChild(b);
+    }
     $('#toasts').appendChild(t);
-    setTimeout(() => t.remove(), 3200);
+    setTimeout(() => t.remove(), action ? 6000 : 3200);
     while ($('#toasts').children.length > 3) $('#toasts').firstChild.remove();
   }
   function setVis(v) {
@@ -1820,6 +2201,13 @@
         w.peek = true; S.ayahs[w.ai].peeks++;
         render();
         setTimeout(() => { w.peek = false; render(); }, 1500);
+        return;
+      }
+      // Al beoordeeld woord: omzetten (goed <-> fout)
+      const wEl = e.target.closest('.w');
+      if (wEl) {
+        const i = +wEl.dataset.i, st = S.status[i];
+        if (st === 'ok' || st === 'err') correctWord(i, st === 'err' ? 'ok' : 'err');
       }
     });
 
@@ -1841,6 +2229,9 @@
     $('#gSkip').addEventListener('click', guideNext);
     $('#gStop').addEventListener('click', () => { stopListening(); stopAudio(); endGuide(); });
     $('#planEdit').addEventListener('click', openPlanDialog);
+    $('#overviewBtn').addEventListener('click', openOverview);
+    document.querySelectorAll('#ovTabs button').forEach(b => b.addEventListener('click', () => { ovTab = b.dataset.t; renderOverview(); }));
+    $('#ovClose').addEventListener('click', () => $('#overview').close());
     $('#planSave').addEventListener('click', savePlan);
     $('#planCancel').addEventListener('click', () => $('#planDlg').close());
     $('#planUnit').addEventListener('change', updatePlanDialog);
@@ -1871,6 +2262,7 @@
   }
 
   async function init() {
+    updatePersonalThr();
     wire();
     if (!SR) {
       const b = document.createElement('div');
@@ -1898,7 +2290,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).

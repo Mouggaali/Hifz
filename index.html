@@ -133,6 +133,7 @@
         <li><i class="dot err"></i>Fout of overgeslagen</li>
         <li><i class="dot hint"></i>Hint</li>
       </ul>
+      <p class="note legend-tip">Tik op een woord om het goed of fout te rekenen.</p>
     </div>
     <div id="mushaf" class="mushaf" dir="rtl" lang="ar"></div>
     <div class="heard" id="heard" dir="rtl" lang="ar"><span class="ph" dir="ltr">Wat de app hoort verschijnt hier.</span></div>
@@ -141,7 +142,7 @@
   <!-- Voortgang -->
   <aside class="panel side" aria-label="Voortgang">
     <section class="plan">
-      <div class="plan-h"><h2>Vandaag</h2><button type="button" class="link" id="planEdit">Plan aanpassen</button></div>
+      <div class="plan-h"><h2>Vandaag</h2><span class="plan-links"><button type="button" class="link" id="overviewBtn">Overzicht</button><button type="button" class="link" id="planEdit">Plan aanpassen</button></span></div>
       <h4>Nieuw leren</h4>
       <div id="planNew"></div>
       <h4>Recent geleerd herhalen</h4>
@@ -209,6 +210,23 @@
   <div class="sum-kpis" id="sumKpis"></div>
   <ul class="sum-list" id="sumList"></ul>
   <div class="sum-actions" id="sumActions"></div>
+</dialog>
+
+<dialog id="overview" class="ov-dlg">
+  <div class="ov-head">
+    <h2>Je voortgang</h2>
+    <button type="button" class="btn sm" id="ovClose">Sluiten</button>
+  </div>
+  <div class="sum-kpis ov-kpis" id="ovKpis"></div>
+  <ul class="ov-forecast" id="ovForecast"></ul>
+  <div class="seg ov-tabs" id="ovTabs" role="tablist">
+    <button type="button" data-t="kalender">Kalender</button>
+    <button type="button" data-t="juz">Juz</button>
+    <button type="button" data-t="surah">Surah</button>
+    <button type="button" data-t="pagina">Pagina</button>
+  </div>
+  <div class="ov-legend"><span><i class="ov-strong"></i>sterk</span><span><i class="ov-busy"></i>geleerd</span><span><i class="ov-weak"></i>zwak</span></div>
+  <div class="ov-body" id="ovBody"></div>
 </dialog>
 
 <dialog id="planDlg">
