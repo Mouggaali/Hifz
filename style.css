@@ -279,11 +279,13 @@ dialog h2 { margin: 0 0 14px; font-size: 20px; }
 .page-nav { display: flex; gap: 6px; margin-top: 8px; }
 .mushaf.page-view { text-align: initial; text-align-last: auto; line-height: 2.05; font-size: 28px; padding: 10px 0 4px; word-spacing: 0; }
 .mpage {
-  max-width: 700px; margin: 0 auto 18px; padding: 16px 20px 8px;
+  width: 100%; max-width: 700px; min-width: 0; overflow: hidden; box-sizing: border-box;
+  margin: 0 auto 18px; padding: 16px 20px 8px;
   border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
   box-shadow: inset 0 0 0 5px var(--surface), inset 0 0 0 6px var(--accent-soft);
 }
-.mpage .line { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: nowrap; white-space: nowrap; min-height: 1.9em; }
+.mpage .line { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: nowrap; white-space: nowrap; min-height: 1.9em; width: 100%; min-width: 0; }
+.mushaf.page-view { min-width: 0; max-width: 100%; }
 .mpage .line.short { justify-content: center; gap: .3em; }
 .mpage .ayah { display: contents; }
 .mpage .ayah.playing .w { background: var(--accent-soft); }
@@ -307,6 +309,8 @@ dialog h2 { margin: 0 0 14px; font-size: 20px; }
   .side { position: static; }
   .mushaf-wrap { order: -1; padding: 16px; }
   .mushaf { font-size: 27px; line-height: 2.2; }
+  .mushaf-wrap:has(.page-view) { padding: 10px 6px; }
+  .mpage { padding: 10px 8px 6px; }
   .dock { width: calc(100vw - 24px); justify-content: space-around; bottom: 10px; gap: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
