@@ -17,11 +17,14 @@ export async function createVerifier(T, name, { device = 'wasm', progress_callba
   const enc = t => tokenizer.encode(t, { add_special_tokens: false });
 
   // Log-kans van token `tok` uit één rij logits (log-softmax alleen waar nodig).
+  // Tokens die meer dan 25 log-eenheden onder de beste zitten, dragen < 1e-11 bij: exp() overslaan.
   function logp(data, off, V, tok) {
     let max = -Infinity;
-    for (let i = 0; i < V; i++) if (data[off + i] > max) max = data[off + i];
+    const end = off + V;
+    for (let i = off; i < end; i++) if (data[i] > max) max = data[i];
+    const floor = max - 25;
     let sum = 0;
-    for (let i = 0; i < V; i++) sum += Math.exp(data[off + i] - max);
+    for (let i = off; i < end; i++) { const x = data[i]; if (x > floor) sum += Math.exp(x - max); }
     return data[off + tok] - max - Math.log(sum);
   }
 
@@ -33,14 +36,12 @@ export async function createVerifier(T, name, { device = 'wasm', progress_callba
    */
   // Whisper vult elke opname aan tot 30 s; de encoder (het duurste deel) rekent dan vooral aan stilte.
   // Ons aangepaste model accepteert elke lengte: knip af op de opname + 0,5 s marge (in stappen van 1 s).
+  // Ook het mel-spectrogram alleen voor dat stuk uitrekenen (max_length), niet voor 30 s.
   async function features(audio) {
-    const { input_features } = await processor(audio);
-    if (fullWindow) return input_features;
+    if (fullWindow) return (await processor(audio)).input_features;
     const n = Math.min(3000, 100 * Math.ceil(audio.length / 16000 + 0.5));
-    const full = input_features.data, F = input_features.dims[1], W = input_features.dims[2];
-    const cut = new Float32Array(F * n);
-    for (let f = 0; f < F; f++) cut.set(full.subarray(f * W, f * W + n), f * n);
-    return new T.Tensor('float32', cut, [1, F, n]);
+    const { input_features } = await processor.feature_extractor(audio, { max_length: n * 160 });
+    return input_features;
   }
 
   async function score(input_features, ctx, toks) {

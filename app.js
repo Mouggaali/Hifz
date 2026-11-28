@@ -993,7 +993,7 @@
     const audio = new Float32Array(frames.length * FRAME);
     frames.forEach((f, i) => audio.set(f, i * FRAME));
     const u0 = S.words[S.p].unit;
-    const n = Math.min(S.units.length - u0, Math.ceil(audio.length / 16000 * 3) + 6, 45);
+    const n = Math.min(S.units.length - u0, Math.ceil(audio.length / 16000 * 2.2) + 5, 45);
     const units = S.units.slice(u0, u0 + n).map(u => u.text);
     const context = v.afterSplit && u0 > 0 ? S.units[u0 - 1].text : '';
     M.job = { u0, n, secs: audio.length / 16000, preview: true, segId: v.segId, voicedAt: v.voiced, audio: audio.slice() };
@@ -1053,7 +1053,7 @@
     const secs = seg.audio.length / 16000;
     const u0 = S.words[S.p].unit;
     // recitatie ~1–2,5 woorden per seconde; ruim genoeg aanbieden, het model kiest zelf het eindpunt
-    const n = Math.min(S.units.length - u0, Math.ceil(secs * 3) + 6, 45);
+    const n = Math.min(S.units.length - u0, Math.ceil(secs * 2.2) + 5, 45);
     const units = S.units.slice(u0, u0 + n).map(u => u.text);
     const context = seg.afterSplit && u0 > 0 ? S.units[u0 - 1].text : '';
     M.job = { u0, n, secs, done: seg.done, audio: seg.audio.slice() }; // kopie: het origineel gaat naar de worker

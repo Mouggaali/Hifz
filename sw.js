@@ -1,6 +1,6 @@
 // Service worker: maakt de app installeerbaar en laat de tekst ook zonder internet werken.
 // Verhoog VERSION bij elke wijziging aan de app-bestanden.
-const VERSION = 'hifz-v20';
+const VERSION = 'hifz-v21';
 
 // Met deze twee headers is de pagina "cross-origin isolated": dan mag het spraakmodel meerdere
 // processorkernen gebruiken (veel sneller). 'credentialless' laat lettertypen, audio en de
