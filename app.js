@@ -137,6 +137,44 @@
     return ayat;
   }
 
+  // Nederlandse vertaling per surah (alleen geladen als de vertaling aan staat). -> [tekst per ayah]
+  const TR_EDS = { 'nl.siregar': 'Siregar', 'nl.keyzer': 'Keyzer', 'nl.leemhuis': 'Leemhuis' };
+  async function loadTranslation(n, ed) {
+    const key = `hifz:tr:${ed}:${n}`;
+    const hit = store.get(key);
+    if (hit) return hit;
+    const d = await getJSON(`${API}/surah/${n}/${ed}`);
+    const t = d.ayahs.map(a => a.text);
+    const id = ed + ':' + n, lru = store.get('hifz:trlru', []).filter(x => x !== id);
+    lru.push(id);
+    while (lru.length > 8) store.del('hifz:tr:' + lru.shift());
+    store.set('hifz:trlru', lru);
+    store.set(key, t);
+    return t;
+  }
+  const trOn = () => !!TR_EDS[settings.tr];
+  // Vertaling in de getekende ayat invullen (na build of bij aanzetten). Zonder internet: geen vertaling.
+  let trGen = 0;
+  async function fillTranslation() {
+    const m = $('#mushaf');
+    if (m.classList) m.classList.toggle('with-tr', trOn());
+    if (!trOn() || !S.ayahs.length) return;
+    const gen = ++trGen, ed = settings.tr, ayahs = S.ayahs;
+    const texts = {};
+    for (const sn of new Set(ayahs.map(A => A.sn))) {
+      try { texts[sn] = await loadTranslation(sn, ed); } catch { /* niet erg */ }
+      if (gen !== trGen || ayahs !== S.ayahs) return; // intussen iets anders geladen
+    }
+    for (const A of ayahs) {
+      const t = (texts[A.sn] || [])[A.num - 1] || '';
+      for (const el of A.trEls || []) el.textContent = t;
+    }
+  }
+  function setTranslation(ed) {
+    settings.tr = TR_EDS[ed] ? ed : 'off'; saveSettings();
+    fillTranslation();
+  }
+
   // Begin-ayah van elke mushaf-pagina (604), voor "op welke pagina staat deze ayah?".
   let PAGE_STARTS = store.get('hifz:pagestarts', null);
   let JUZ_STARTS = store.get('hifz:juzstarts', null);
@@ -318,14 +356,41 @@
       end.title = `${(S.list[sn - 1] || {}).en || sn} ${a.num}: begin hier`;
       end.dataset.ai = ai;
       (part || partFor(0)).appendChild(end);
-      if (!pageView) m.appendChild(document.createTextNode(' '));
+      A.trEls = [];
+      if (!pageView) {
+        m.appendChild(document.createTextNode(' '));
+        const tr = document.createElement('div');
+        tr.className = 'tr';
+        tr.dir = 'ltr';
+        m.appendChild(tr);
+        A.trEls.push(tr);
+      }
       S.ayahs.push(A);
     });
+    if (pageView) {
+      const box = document.createElement('details');
+      box.className = 'tr-page';
+      box.dir = 'ltr';
+      const sum = document.createElement('summary');
+      sum.textContent = 'Vertaling van deze pagina';
+      box.appendChild(sum);
+      for (const A of S.ayahs) {
+        const p = document.createElement('p');
+        const b = document.createElement('b');
+        b.textContent = `${A.sn}:${A.num} `;
+        const t = document.createElement('span');
+        p.appendChild(b); p.appendChild(t);
+        box.appendChild(p);
+        A.trEls.push(t);
+      }
+      m.appendChild(box);
+    }
     S.status = S.words.map(() => 'pending');
     S.wordScore = [];
     S.p = 0; S.mism = 0; S.finished = false;
     render();
     if (pageView) fitPage();
+    fillTranslation();
     if (Q.ayat) decorateSimilar(); else loadQuranIndex().then(decorateSimilar).catch(() => { /* zonder index geen ≈ */ });
   }
 
@@ -993,10 +1058,18 @@
     });
     return true;
   }
-  function showSimilarDialog(s, a, list, fromRecitation) {
+  async function showSimilarDialog(s, a, list, fromRecitation) {
+    // met vertaling aan: de betekenis van beide ayat erbij, zodat je het verschil ziet
+    const trLines = [];
+    if (trOn()) {
+      for (const x of [{ s, a }, ...list.slice(0, 3)]) {
+        try { const t = (await loadTranslation(x.s, settings.tr))[x.a - 1]; if (t) trLines.push(`${x.s}:${x.a} — ${t}`); } catch { /* zonder vertaling */ }
+      }
+    }
     showDialog(fromRecitation ? 'Mutashabiha' : `Lijkt op ${surahEn(s)} ${s}:${a}`, [],
       [fromRecitation ? `Je reciteerde iets dat bijna gelijk is aan een andere ayah. Je bent nu bij ${surahEn(s)} ${s}:${a}.` : 'Deze ayat lijken sterk op elkaar. Let op waar ze verschillen.',
-       ...list.map(x => ({ l: `${surahEn(x.s)} ${x.s}:${x.a}`, v: x.run ? `zelfde zin van ${x.run} woorden` : `${Math.round(100 * x.score)}% gelijk` }))],
+       ...list.map(x => ({ l: `${surahEn(x.s)} ${x.s}:${x.a}`, v: x.run ? `zelfde zin van ${x.run} woorden` : `${Math.round(100 * x.score)}% gelijk` })),
+       ...trLines],
       [...list.slice(0, 3).map(x => ({ label: `Open ${x.s}:${x.a}`, fn: () => loadRange(x.s, Math.max(1, x.a - 1), Math.min(S.list[x.s - 1].count, x.a + 1)) })),
        { label: 'Sluiten', primary: true, fn: () => {} }]);
   }
@@ -2177,6 +2250,8 @@
     }
     updateEngineUi();
     if (isModel()) loadModel().catch(() => {});
+    $('#trSel').value = trOn() ? settings.tr : 'off';
+    $('#trSel').addEventListener('change', e => setTranslation(e.target.value));
     $('#loop').checked = !!settings.loop;
     $('#loop').addEventListener('change', e => { settings.loop = e.target.checked; saveSettings(); });
     $('#goal').value = settings.goal;
@@ -2290,7 +2365,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadTranslation, setTranslation, showSimilarDialog, similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).

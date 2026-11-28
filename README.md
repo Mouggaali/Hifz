@@ -17,6 +17,7 @@ Een web-app om de Koran te memoriseren. Je reciteert uit je hoofd terwijl de app
 - **Zelf corrigeren:** tik op een woord om het goed of fout te rekenen (met Ongedaan maken); je herhaalschema wordt meteen bijgewerkt. Bij het Tarteel-model past de app de drempel voorzichtig aan je correcties aan.
 - **Mutashabihat:** een ≈ bij ayat die (bijna) gelijk zijn aan een ayah elders, en een melding als je tijdens het reciteren afdwaalt naar zo'n gelijkende ayah.
 - **Overzicht:** kalender van je oefendagen, voortgang per juz, surah en pagina (sterk, geleerd, zwak) en een prognose wanneer je klaar bent.
+- **Nederlandse vertaling:** kies onder "Vertaling" Siregar, Leemhuis of Keyzer. De betekenis staat onder elke ayah (bij een mushaf-pagina onderaan) en blijft zichtbaar als de tekst verborgen is.
 - **Back-up** van je voortgang als bestand, om veilig te bewaren of over te zetten naar een ander apparaat.
 
 ## Hoe het Tarteel-model je recitatie controleert

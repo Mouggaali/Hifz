@@ -363,3 +363,21 @@ dialog.ov-dlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 
 /* mutashabihat */
 .sim-mark { border: 1px solid var(--hint); color: var(--hint); background: var(--hint-bg); border-radius: 999px; font-size: .45em; line-height: 1; padding: .25em .45em; margin: 0 .15em; cursor: pointer; vertical-align: middle; font-family: Inter, system-ui, sans-serif; }
 .sim-mark:hover { background: var(--hint); color: var(--surface); }
+
+/* Nederlandse vertaling */
+.mushaf .tr { display: none; }
+.mushaf.with-tr .tr {
+  display: block; direction: ltr; text-align: left; text-align-last: auto;
+  font-family: Inter, system-ui, sans-serif; font-size: max(14px, .44em); line-height: 1.55;
+  color: var(--muted); margin: 2px 0 18px; word-spacing: normal;
+}
+.mushaf.with-tr .tr:empty { display: none; }
+.mushaf .tr-page { display: none; }
+.mushaf.with-tr .tr-page {
+  display: block; direction: ltr; text-align: left; text-align-last: auto;
+  font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.55; color: var(--muted);
+  margin: 14px auto 0; max-width: 100%; border-top: 1px dashed var(--line); padding-top: 10px; word-spacing: normal;
+}
+.tr-page summary { cursor: pointer; color: var(--accent); font-weight: 500; }
+.tr-page p { margin: 8px 0; overflow-wrap: anywhere; }
+.tr-page b { color: var(--accent); font-weight: 600; }
