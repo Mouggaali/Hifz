@@ -175,6 +175,171 @@
     fillTranslation();
   }
 
+  /* ---------- Tajweed-kleuren ---------- */
+  // Bron: alquran.cloud, editie quran-tajweed. Daarin staat bijv. "[h:11[ٱ]" voor regel h op ٱ.
+  // De woordgrenzen wijken af van onze Uthmani-tekst, dus koppelen we letter voor letter.
+  const TJ_RULES = {
+    h: ['Hamzat al-wasl', 'Verbindingshamza: niet uitgesproken als je doorleest.', 'ٱلْحَمْدُ'],
+    l: ['Lam shamsiyyah', 'De lam van "al" wordt niet uitgesproken; de volgende letter krijgt een shadda.', 'ٱلشَّمْسِ'],
+    s: ['Stil', 'Letter die je niet uitspreekt.', 'أُو۟لَٰٓئِكَ'],
+    n: ['Madd tabi\'i', 'Gewone verlenging: 2 tellen.', 'قَالَ'],
+    p: ['Madd ja\'iz', 'Toegestane verlenging: 2, 4 of 6 tellen.', 'يَٰٓأَيُّهَا'],
+    o: ['Madd wajib', 'Verplichte verlenging: 4 of 5 tellen.', 'جَآءَ'],
+    m: ['Madd lazim', 'Noodzakelijke verlenging: 6 tellen.', 'ٱلضَّآلِّينَ'],
+    q: ['Qalqalah', 'Stuitering op ق ط ب ج د met sukun.', 'ٱلْفَلَقِ'],
+    g: ['Ghunnah', 'Neusklank op een nun of mim met shadda: 2 tellen.', 'إِنَّ'],
+    f: ['Ikhfa\'', 'Verbergen: de nun klinkt half, met neusklank.', 'مِن قَبْلِ'],
+    c: ['Ikhfa\' shafawi', 'Verbergen van de mim voor een ba.', 'تَرْمِيهِم بِحِجَارَةٍ'],
+    i: ['Iqlab', 'De nun wordt een mim voor een ba.', 'مِنۢ بَعْدِ'],
+    a: ['Idgham met ghunnah', 'Invoegen in de volgende letter (ي ن م و), met neusklank.', 'مَن يَقُولُ'],
+    u: ['Idgham zonder ghunnah', 'Invoegen in ل of ر, zonder neusklank.', 'مِن رَّبِّهِمْ'],
+    w: ['Idgham shafawi', 'Een mim invoegen in de volgende mim.', 'لَهُم مَّا'],
+    d: ['Idgham mutajanisayn', 'Invoegen van letters met dezelfde uitspraakplaats.', 'قَد تَّبَيَّنَ'],
+    b: ['Idgham mutaqaribayn', 'Invoegen van letters met een nabije uitspraakplaats.', 'أَلَمْ نَخْلُقكُّم']
+  };
+  async function loadTajweed(n) {
+    const key = 'hifz:tj:' + n;
+    const hit = store.get(key);
+    if (hit) return hit;
+    const d = await getJSON(`${API}/surah/${n}/quran-tajweed`);
+    const t = d.ayahs.map(a => a.text.replace(/﻿/g, ''));
+    const lru = store.get('hifz:tjlru', []).filter(x => x !== n);
+    lru.push(n);
+    while (lru.length > 6) store.del('hifz:tj:' + lru.shift());
+    store.set('hifz:tjlru', lru);
+    store.set(key, t);
+    return t;
+  }
+  // "[h:11[ٱ]لْ…" -> [[teken, regel], …] (regel '' = geen)
+  function parseTajweed(s) {
+    const out = [];
+    let rule = '';
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (c === '[') {
+        const m = /^\[([a-z])(?::\d+)?\[/.exec(s.slice(i, i + 12));
+        if (m) { rule = m[1]; i += m[0].length - 1; continue; }
+      }
+      if (c === ']' && rule) { rule = ''; continue; }
+      out.push([c, rule]);
+    }
+    return out;
+  }
+  // Regel per teken van elk woord: basisletters koppelen (langste gemeenschappelijke reeks), daarna
+  // de tekens erachter (tashkeel) aan hetzelfde teken bij de tajweed-letter. Niet te koppelen: geen kleur.
+  function tjAssign(wordsD, tj) {
+    const ours = [], theirs = [];
+    wordsD.forEach((d, w) => { for (let i = 0; i < d.length; i++) { const k = norm(d[i]); if (k) ours.push({ w, i, k }); } });
+    tj.forEach(([c], j) => { const k = norm(c); if (k) theirs.push({ j, k }); });
+    const n = ours.length, m = theirs.length, W = m + 1;
+    const L = new Uint16Array((n + 1) * W);
+    for (let a = n - 1; a >= 0; a--) for (let b = m - 1; b >= 0; b--) {
+      L[a * W + b] = ours[a].k === theirs[b].k ? L[(a + 1) * W + b + 1] + 1 : Math.max(L[(a + 1) * W + b], L[a * W + b + 1]);
+    }
+    const res = wordsD.map(d => new Array(d.length).fill(''));
+    let a = 0, b = 0, matched = 0;
+    while (a < n && b < m) {
+      if (ours[a].k === theirs[b].k && L[a * W + b] === L[(a + 1) * W + b + 1] + 1) {
+        const o = ours[a], j = theirs[b].j, d = wordsD[o.w], r = res[o.w];
+        r[o.i] = tj[j][1];
+        const stop = b + 1 < m ? theirs[b + 1].j : tj.length, used = new Set();
+        for (let i = o.i + 1; i < d.length && !norm(d[i]); i++) {
+          let hit = -1;
+          for (let x = j + 1; x < stop; x++) if (tj[x][0] === d[i] && !used.has(x)) { hit = x; break; }
+          if (hit >= 0) { used.add(hit); r[i] = tj[hit][1]; } else r[i] = r[i - 1];
+          // het maddah-teken hoort bij de verlenging, ook als de bron het buiten de markering zet
+          if (d[i] === 'ٓ' && !r[i] && 'npom'.includes(r[i - 1] || '-')) r[i] = r[i - 1];
+        }
+        matched++; a++; b++;
+      } else if (L[(a + 1) * W + b] >= L[a * W + b + 1]) a++; else b++;
+    }
+    res.matched = matched; res.total = n;
+    return res;
+  }
+  function paintWord(w, r) {
+    const d = w.d;
+    if (!r || !r.some(Boolean)) { if (w.tj) { w.el.textContent = d; w.tj = false; } return; }
+    w.el.textContent = '';
+    for (let i = 0; i < d.length;) {
+      let j = i;
+      while (j < d.length && r[j] === r[i]) j++;
+      const t = d.slice(i, j);
+      if (r[i]) {
+        const s = document.createElement('span');
+        s.className = 'tj tj-' + r[i];
+        s.textContent = t;
+        w.el.appendChild(s);
+      } else w.el.appendChild(document.createTextNode(t));
+      i = j;
+    }
+    w.tj = true;
+  }
+  let tjGen = 0;
+  async function fillTajweed() {
+    const gen = ++tjGen, ayahs = S.ayahs;
+    if (!settings.tj) { for (const w of S.words) paintWord(w, null); return; }
+    const texts = {};
+    for (const sn of new Set(ayahs.map(A => A.sn))) {
+      try { texts[sn] = await loadTajweed(sn); } catch { /* zonder internet: gewone tekst */ }
+      if (gen !== tjGen || ayahs !== S.ayahs) return;
+    }
+    for (const A of ayahs) {
+      const tj = (texts[A.sn] || [])[A.num - 1];
+      if (!tj) continue;
+      const ws = S.words.slice(A.start, A.end);
+      const rules = tjAssign(ws.map(w => w.d), parseTajweed(tj));
+      ws.forEach((w, k) => paintWord(w, rules[k]));
+    }
+    if (S.view === 'page') fitPage();
+  }
+  function setTajweed(on) {
+    settings.tj = !!on; saveSettings();
+    fillTajweed();
+  }
+  function showTajweedLegend() {
+    const body = $('#wpBody');
+    $('#wpTitle').textContent = 'Tajweed-kleuren';
+    body.innerHTML = '';
+    const ul = document.createElement('ul');
+    ul.className = 'tj-legend';
+    for (const [code, [name, info, ex]] of Object.entries(TJ_RULES)) {
+      if (code === 'd' || code === 'b') continue; // zeldzaam; zelfde grijs als h/l/s
+      const li = document.createElement('li');
+      const sw = document.createElement('span');
+      sw.className = 'tj-ex';
+      sw.dir = 'rtl';
+      const exRules = tjAssign([ex], parseTajweed(TJ_EXAMPLES[code] || ex));
+      paintWord({ d: ex, el: sw }, exRules[0].some(Boolean) ? exRules[0] : new Array(ex.length).fill(code));
+      const t = document.createElement('div');
+      const b = document.createElement('b');
+      b.className = 'tj tj-' + code;
+      b.textContent = name;
+      const p = document.createElement('span');
+      p.textContent = ' ' + info;
+      t.appendChild(b); t.appendChild(p);
+      li.appendChild(sw); li.appendChild(t);
+      ul.appendChild(li);
+    }
+    body.appendChild(ul);
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.textContent = 'Kleuren volgens de tajweed-editie van alquran.cloud. Bij verborgen tekst en bij woorden die rood of geel gemarkeerd zijn, zie je geen tajweed-kleuren.';
+    body.appendChild(note);
+    const act = $('#wpActions');
+    act.innerHTML = '';
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'btn'; close.textContent = 'Sluiten';
+    close.onclick = () => $('#wordsDlg').close();
+    act.appendChild(close);
+    $('#wordsDlg').showModal();
+  }
+  // Voorbeelden met de markering erbij, zodat alleen het juiste deel gekleurd wordt.
+  const TJ_EXAMPLES = {
+    h: '[h[ٱ]لْحَمْدُ', l: '[h[ٱ][l[ل]شَّمْسِ', s: 'أُ[s[و۟]لَٰٓئِكَ', n: 'قَ[n[ا]لَ', p: 'يَ[p[ٰٓ]أَيُّهَا', o: 'جَ[o[آ]ءَ',
+    m: 'ٱلضَّ[m[آ]لِّينَ', q: 'ٱلْفَلَ[q[قِ]', g: 'إِ[g[نَّ]', f: 'مِ[f[ن] قَبْلِ', c: 'تَرْمِيهِ[c[م] بِحِجَارَةٍ', i: 'مِ[i[نۢ] بَعْدِ',
+    a: 'مَ[a[ن] يَقُولُ', u: 'مِ[u[ن] رَّبِّهِمْ', w: 'لَهُ[w[م] مَّا'
+  };
+
   // Begin-ayah van elke mushaf-pagina (604), voor "op welke pagina staat deze ayah?".
   let PAGE_STARTS = store.get('hifz:pagestarts', null);
   let JUZ_STARTS = store.get('hifz:juzstarts', null);
@@ -394,11 +559,13 @@
     }
     S.status = S.words.map(() => 'pending');
     S.wordScore = [];
+    S.heardAt = [];
     S.p = 0; S.mism = 0; S.finished = false;
     if (typeof M !== 'undefined') M.utt = null;
     render();
     if (pageView) fitPage();
     fillTranslation();
+    if (settings.tj) fillTajweed();
     if (Q.ayat) decorateSimilar(); else loadQuranIndex().then(decorateSimilar).catch(() => { /* zonder index geen ≈ */ });
   }
 
@@ -449,26 +616,46 @@
   // near: (FastConformer, definitief) een woord dat er duidelijk op lijkt maar niet goed genoeg is,
   // telt als een fout uitgesproken poging: rood, en door naar het volgende woord.
   const nearly = (a, b) => !!a && !!b && Math.max(a.length, b.length) >= 3 && Math.min(a.length, b.length) / Math.max(a.length, b.length) >= 0.7 && lev(noAlef(a), noAlef(b)) / Math.max(a.length, b.length) <= 0.5;
-  function align(words, st, p, mism, commit, near) {
+  // Geleerd van jouw correcties (FastConformer): fcAlias = [[verwacht, wat het model schreef], …]
+  // telt voortaan als goed; fcStrict = [verwacht, …] wordt alleen bij (bijna) exact gelijk goedgekeurd.
+  let LEARN = null;
+  function learnMaps() {
+    if (!LEARN) {
+      const alias = new Map();
+      for (const [n, h] of settings.fcAlias || []) { if (!alias.has(n)) alias.set(n, new Set()); alias.get(n).add(h); }
+      LEARN = { alias, strict: new Set(settings.fcStrict || []) };
+    }
+    return LEARN;
+  }
+  // Is het gehoorde woord w het verwachte woord n?
+  function eq(w, n) {
+    if (!w || !n) return false;
+    const L = learnMaps();
+    if (L.strict.has(n)) return w === n || noAlef(w) === noAlef(n);
+    return same(w, n) || (L.alias.has(n) && L.alias.get(n).has(w));
+  }
+  // heard (optioneel): per verwacht woord het gehoorde woord dat eraan gekoppeld werd
+  function align(words, st, p, mism, commit, near, heard) {
     const E = S.words, N = E.length;
+    const hear = (k, w) => { if (heard) heard[k] = w; };
     let i = 0;
     while (i < words.length && p < N) {
       const w = words[i];
       // 1. het verwachte woord
-      if (same(w, E[p].n)) { st[p] = 'ok'; p++; i++; mism = 0; continue; }
+      if (eq(w, E[p].n)) { hear(p, w); st[p] = 'ok'; p++; i++; mism = 0; continue; }
       // 2. de herkenning knipte één woord in tweeën
-      if (i + 1 < words.length && same(w + words[i + 1], E[p].n)) { st[p] = 'ok'; p++; i += 2; mism = 0; continue; }
+      if (i + 1 < words.length && eq(w + words[i + 1], E[p].n)) { hear(p, w + words[i + 1]); st[p] = 'ok'; p++; i += 2; mism = 0; continue; }
       // 3. de herkenning plakte twee woorden aan elkaar
       // 3b. niet als het alleen het volgende woord is: dan is het huidige woord overgeslagen of verkeerd
-      if (p + 1 < N && !same(w, E[p + 1].n) && same(w, E[p].n + E[p + 1].n)) { st[p] = st[p + 1] = 'ok'; p += 2; i++; mism = 0; continue; }
+      if (p + 1 < N && !eq(w, E[p + 1].n) && same(w, E[p].n + E[p + 1].n) && !learnMaps().strict.has(E[p].n) && !learnMaps().strict.has(E[p + 1].n)) { hear(p, w); hear(p + 1, w); st[p] = st[p + 1] = 'ok'; p += 2; i++; mism = 0; continue; }
       // 4. herhaling van het vorige woord: negeren
       if (p > 0 && same(w, E[p - 1].n)) { i++; continue; }
       // 5. woorden overgeslagen of verkeerd gezegd
       let k = 0;
       if (w.length >= 3) {
         for (let j = 1; j <= 3 && p + j < N; j++) {
-          if (same(w, E[p + j].n)) {
-            const confirmed = j === 1 || (i + 1 < words.length && p + j + 1 < N && same(words[i + 1], E[p + j + 1].n));
+          if (eq(w, E[p + j].n)) {
+            const confirmed = j === 1 || (i + 1 < words.length && p + j + 1 < N && eq(words[i + 1], E[p + j + 1].n));
             if (confirmed) k = j;
             break;
           }
@@ -476,13 +663,14 @@
       }
       if (k) {
         for (let j = 0; j < k; j++) st[p + j] = 'err';
+        hear(p + k, w);
         st[p + k] = 'ok'; p += k + 1; i++; mism = 0; continue;
       }
       // 5b. bijna het verwachte woord: verkeerd uitgesproken
-      if (near && nearly(w, E[p].n) && !(i + 1 < words.length && same(words[i + 1], E[p].n))) { st[p] = 'err'; p++; i++; mism = 0; continue; }
+      if (near && nearly(w, E[p].n) && !(i + 1 < words.length && eq(words[i + 1], E[p].n))) { hear(p, w); st[p] = 'err'; p++; i++; mism = 0; continue; }
       // 6. onbekend woord
       i++;
-      if (commit && ++mism >= 3) { st[p] = 'err'; p++; mism = 0; }
+      if (commit && ++mism >= 3) { hear(p, w); st[p] = 'err'; p++; mism = 0; }
     }
     return { p, mism };
   }
@@ -556,6 +744,7 @@
     for (let i = a.start; i < S.words.length; i++) S.status[i] = 'pending';
     for (let j = ai; j < S.ayahs.length; j++) { S.ayahs[j].done = false; S.ayahs[j].peeks = 0; }
     S.p = a.start; S.mism = 0; S.finished = false;
+    if (S.heardAt) S.heardAt.length = Math.min(S.heardAt.length, a.start);
     M.utt = null;
     if (isModel()) prefetchBaseline();
     heardFinal = ''; showHeard('', '');
@@ -632,15 +821,107 @@
       updatePersonalThr();
       saveSettings();
     }
+    // FastConformer: onthouden hoe het model jouw uitspraak schrijft, of dit woord strenger beoordelen.
+    let fcUndo = null;
+    if (learn && settings.engine === 'fc') fcUndo = learnFromCorrection(i, to);
     render();
     renderStats();
-    toast(to === 'ok' ? `"${w.d}" goed gerekend` : `"${w.d}" als fout gemarkeerd`, to === 'ok' ? '' : 'warn', {
+    const mem = fcUndo ? '; de app onthoudt dit voor de volgende keer' : '';
+    toast(to === 'ok' ? `"${w.d}" goed gerekend${mem}` : `"${w.d}" als fout gemarkeerd${mem}`, to === 'ok' ? '' : 'warn', {
       label: 'Ongedaan maken',
       fn: () => {
         if (learned) { settings[learned].pop(); updatePersonalThr(); saveSettings(); }
+        if (fcUndo) fcUndo();
         correctWord(i, from, { learn: false });
       }
     });
+  }
+
+  const LEARN_MAX = 300, ALIAS_PER_WORD = 4;
+  function saveLearn() { LEARN = null; saveSettings(); renderLearn(); }
+  // Geeft een functie die het leren terugdraait, of null als er niets te leren viel.
+  function learnFromCorrection(i, to) {
+    const n = S.words[i].n, h = S.heardAt && S.heardAt[i];
+    const oldAlias = (settings.fcAlias || []).slice(), oldStrict = (settings.fcStrict || []).slice();
+    const undo = () => { settings.fcAlias = oldAlias; settings.fcStrict = oldStrict; saveLearn(); };
+    if (to === 'ok') {
+      if (!h || h === n || same(h, n)) return null; // niets nieuws (of geen uitschrift bekend)
+      // Niet leren als het gehoorde woord een ander woord van deze ayah is (dan sloeg je dit woord over),
+      // of als het er helemaal niet op lijkt (dan hoorde het model iets anders).
+      const A = S.ayahs[S.words[i].ai];
+      for (let k = A.start; k < A.end; k++) if (k !== i && same(h, S.words[k].n)) return null;
+      const x = noAlef(h), y = noAlef(n);
+      if (lev(x, y) / Math.max(x.length, y.length) > 0.6) return null;
+      let al = (settings.fcAlias || []).filter(([a, b]) => !(a === n && b === h));
+      al.push([n, h]);
+      const mine = al.filter(([a]) => a === n);
+      if (mine.length > ALIAS_PER_WORD) { const drop = mine[0]; al = al.filter(e => e !== drop); }
+      settings.fcAlias = al.slice(-LEARN_MAX);
+      settings.fcStrict = (settings.fcStrict || []).filter(a => a !== n);
+    } else {
+      if (S.status[i] !== 'err') return null;
+      settings.fcStrict = (settings.fcStrict || []).filter(a => a !== n).concat(n).slice(-LEARN_MAX);
+      settings.fcAlias = (settings.fcAlias || []).filter(([a]) => a !== n);
+    }
+    saveLearn();
+    return undo;
+  }
+  function renderLearn() {
+    const el = $('#learnInfo');
+    if (!el) return;
+    const a = (settings.fcAlias || []).length, s = (settings.fcStrict || []).length;
+    el.hidden = settings.engine !== 'fc' || !(a + s);
+    $('#learnSum').textContent = `Geleerd van jouw correcties: ${a} uitspra${a === 1 ? 'ak' : 'ken'} goedgekeurd, ${s} woord${s === 1 ? '' : 'en'} streng.`;
+  }
+  function showLearned() {
+    $('#wpTitle').textContent = 'Geleerd van jouw correcties';
+    const body = $('#wpBody');
+    body.innerHTML = '';
+    const draw = () => {
+      body.innerHTML = '';
+      const sec = (title, items, txt, del) => {
+        const h = document.createElement('h4'); h.textContent = title; body.appendChild(h);
+        const ul = document.createElement('ul'); ul.className = 'learn-list';
+        if (!items.length) { const li = document.createElement('li'); li.className = 'empty'; li.textContent = 'Nog niets.'; ul.appendChild(li); }
+        for (const it of items) {
+          const li = document.createElement('li');
+          const t = document.createElement('span'); t.dir = 'rtl'; t.textContent = txt(it);
+          const x = document.createElement('button'); x.type = 'button'; x.className = 'link'; x.textContent = '✕'; x.title = 'Weghalen';
+          x.onclick = () => { del(it); saveLearn(); draw(); };
+          li.appendChild(t); li.appendChild(x); ul.appendChild(li);
+        }
+        body.appendChild(ul);
+      };
+      sec('Goedgekeurd (verwacht ← wat het model schreef)', (settings.fcAlias || []).slice().reverse(), ([n, h]) => `${n}  ←  ${h}`,
+        it => { settings.fcAlias = settings.fcAlias.filter(e => e !== it); });
+      sec('Streng beoordeeld', (settings.fcStrict || []).slice().reverse(), n => n,
+        it => { settings.fcStrict = settings.fcStrict.filter(e => e !== it); });
+      const p = document.createElement('p'); p.className = 'note';
+      p.textContent = 'Tik tijdens het reciteren op een rood woord als je het wél goed zei: de app keurt die uitspraak dan voortaan goed. Tik op een groen woord als je het fout zei: dat woord wordt daarna strenger beoordeeld.';
+      body.appendChild(p);
+    };
+    draw();
+    const act = $('#wpActions');
+    act.innerHTML = '';
+    const forget = document.createElement('button');
+    forget.type = 'button'; forget.className = 'btn ghost'; forget.textContent = 'Alles vergeten';
+    forget.onclick = () => { settings.fcAlias = []; settings.fcStrict = []; saveLearn(); draw(); toast('De app is vergeten wat hij van je correcties leerde.'); };
+    const close = document.createElement('button');
+    close.type = 'button'; close.className = 'btn'; close.textContent = 'Sluiten';
+    close.onclick = () => $('#wordsDlg').close();
+    act.appendChild(forget); act.appendChild(close);
+    $('#wordsDlg').showModal();
+  }
+  // uit een back-up: alleen korte Arabische woorden overnemen
+  const okArWord = s => typeof s === 'string' && s.length > 0 && s.length <= 40 && /^[ء-ي]+$/.test(s);
+  function mergeLearn(s) {
+    const al = (settings.fcAlias || []).slice(), st = (settings.fcStrict || []).slice();
+    for (const e of Array.isArray(s.fcAlias) ? s.fcAlias : []) {
+      if (Array.isArray(e) && okArWord(e[0]) && okArWord(e[1]) && !al.some(([a, b]) => a === e[0] && b === e[1]) && !st.includes(e[0])) al.push([e[0], e[1]]);
+    }
+    for (const n of Array.isArray(s.fcStrict) ? s.fcStrict : []) if (okArWord(n) && !st.includes(n) && !al.some(([a]) => a === n)) st.push(n);
+    settings.fcAlias = al.slice(-LEARN_MAX); settings.fcStrict = st.slice(-LEARN_MAX);
+    LEARN = null;
   }
 
   function streak(days) {
@@ -1657,6 +1938,8 @@
     // Plan uit de back-up overnemen als hier nog geen plan is (bijv. op een nieuwe computer).
     if (!settings.plan && validPlan(s.plan)) settings.plan = { surah: s.plan.surah, ayah: s.plan.ayah, perDay: s.plan.perDay, dir: s.plan.dir === 'down' ? 'down' : 'up', done: !!s.plan.done };
     if (Number.isFinite(s.goal) && s.goal >= 1 && s.goal <= 1000) settings.goal = s.goal;
+    mergeLearn(s);
+    renderLearn();
     saveSettings();
     $('#goal').value = settings.goal;
     store.set('hifz:lastBackup', today());
@@ -2203,8 +2486,9 @@
     const words = cleanWords(text || '');
     const st = utt.st.slice();
     for (let i = 0; i < utt.p; i++) st[i] = S.status[i]; // correcties vóór de zin blijven staan
-    const r = align(words, st, utt.p, utt.mism, final, final);
-    return { st, p: r.p, mism: r.mism, words };
+    const heard = [];
+    const r = align(words, st, utt.p, utt.mism, final, final, heard);
+    return { st, p: r.p, mism: r.mism, words, heard };
   }
   function applyHeard(job, text) {
     M.lastPreview = null;
@@ -2215,6 +2499,8 @@
     const before = S.p;
     const r = alignUtt(utt, text, true);
     S.status = r.st; S.p = r.p; S.mism = r.mism;
+    // wat het model per woord schreef (voor "Dit was goed": leren van jouw uitspraak)
+    for (let i = utt.p; i < S.words.length; i++) { if (r.heard[i] != null) S.heardAt[i] = r.heard[i]; else delete S.heardAt[i]; }
     heardFinal = utt.heard;
     showHeard(text || '', '');
     if (r.words.length >= 3 && S.p - utt.p < r.words.length / 2 && S.p <= before) checkElsewhere(r.words);
@@ -2723,6 +3009,10 @@
     if (isModel()) preloadModel();
     $('#trSel').value = trOn() ? settings.tr : 'off';
     $('#trSel').addEventListener('change', e => setTranslation(e.target.value));
+    $('#tjChk').checked = !!settings.tj;
+    $('#tjChk').addEventListener('change', e => setTajweed(e.target.checked));
+    $('#tjInfo').addEventListener('click', showTajweedLegend);
+    $('#learnShow').addEventListener('click', showLearned);
     $('#loop').checked = !!settings.loop;
     $('#loop').addEventListener('change', e => { settings.loop = e.target.checked; saveSettings(); });
     $('#goal').value = settings.goal;
@@ -2810,6 +3100,7 @@
     else if (M.state === 'ready' && M.model === curModel()) modelStatus(`${curLabel()} staat klaar op dit apparaat ✓`, 'ok');
     const banner = document.querySelector('.banner');
     if (banner) banner.hidden = t;
+    renderLearn();
   }
 
   async function init() {
@@ -2842,7 +3133,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).

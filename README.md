@@ -17,10 +17,11 @@ Een web-app om de Koran te memoriseren. Je reciteert uit je hoofd terwijl de app
 - **FastConformer-model (standaard).** Koran-spraakmodel ([fastconformer-quran-ar](models/fastconformer-quran-v2/README.md), CC BY 4.0, ongeveer 100 MB, eenmalig te downloaden). Het schrijft uit wat je zegt, ook bij gewone stemmen, en koppelt elk stukje geluid aan een moment. Daardoor vult het geen woorden aan die je niet zei. Het hoort telkens de hele zin sinds je laatste lange pauze. Met WebGPU rekent het op de grafische kaart: ongeveer 0,5 s voor een ayah van 6 s op een computer.
 - **Woordvenster:** tik op een woord (als je niet reciteert). Je ziet dan de uitspraak, de Engelse betekenis (quran.com), de grondvorm en de **wortel**, plus andere woorden uit dezelfde wortel met hun betekenis en een ayah waarin ze voorkomen. Ook staat de Nederlandse vertaling van de ayah erbij en kun je het woord laten voorlezen. Wortels: [Quranic Arabic Corpus](data/README.md).
 - **Mijn woorden:** bewaar woorden uit het woordvenster en overhoor ze als kaartjes (Arabisch → betekenis, wortel en verwante vormen), met hetzelfde herhaalschema als je ayat. Ze zitten ook in de back-up.
-- **Zelf corrigeren:** tik tijdens het reciteren op een woord (of daarna via het woordvenster) om het goed of fout te rekenen (met Ongedaan maken); je herhaalschema wordt meteen bijgewerkt. Bij het Tarteel-model past de app de drempel voorzichtig aan je correcties aan.
+- **Zelf corrigeren:** tik tijdens het reciteren op een woord (of daarna via het woordvenster) om het goed of fout te rekenen (met Ongedaan maken); je herhaalschema wordt meteen bijgewerkt. Bij het FastConformer-model leert de app daarvan: tik je "goed" op een rood woord, dan keurt hij die uitspraak (zoals het model hem uitschrijft) voortaan goed; tik je "fout" op een groen woord, dan wordt dat woord daarna strenger beoordeeld. Wat de app leerde, zie en wis je bij Herkenning onder "Bekijken". Bij het Tarteel-model past de app de drempel voorzichtig aan je correcties aan.
 - **Mutashabihat:** een ≈ bij ayat die (bijna) gelijk zijn aan een ayah elders, en een melding als je tijdens het reciteren afdwaalt naar zo'n gelijkende ayah.
 - **Overzicht:** kalender van je oefendagen, voortgang per juz, surah en pagina (sterk, geleerd, zwak) en een prognose wanneer je klaar bent.
 - **Nederlandse vertaling:** kies onder "Vertaling" Siregar, Leemhuis of Keyzer. De betekenis staat onder elke ayah (bij een mushaf-pagina onderaan) en blijft zichtbaar als de tekst verborgen is.
+- **Tajweed-kleuren:** zet ze aan onder Vertaling; "Wat betekenen de kleuren?" legt elke kleur uit (madd, ghunnah, qalqalah, ikhfa', idgham, iqlab, stille letters). Bij verborgen tekst blijven ze verborgen.
 - **Back-up** van je voortgang als bestand, om veilig te bewaren of over te zetten naar een ander apparaat.
 
 ## Hoe het Tarteel-model je recitatie controleert
@@ -40,6 +41,6 @@ Je voortgang wordt per apparaat in de browser bewaard. Gebruik **Back-up → Dow
 
 ## Bronnen
 
-- Koran-tekst (Uthmani): [api.alquran.cloud](https://alquran.cloud/api)
+- Koran-tekst (Uthmani) en tajweed-markering (editie quran-tajweed): [api.alquran.cloud](https://alquran.cloud/api)
 - Recitaties: [cdn.islamic.network](https://islamic.network)
 - Spraakherkenning: de Web Speech API van de browser (Google bij Chrome, Microsoft bij Edge). Je stem wordt daarvoor naar die dienst gestuurd.
