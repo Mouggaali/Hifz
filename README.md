@@ -22,6 +22,7 @@ Een web-app om de Koran te memoriseren. Je reciteert uit je hoofd terwijl de app
 - **Overzicht:** kalender van je oefendagen, voortgang per juz, surah en pagina (sterk, geleerd, zwak) en een prognose wanneer je klaar bent.
 - **Nederlandse vertaling:** kies onder "Vertaling" Siregar, Leemhuis of Keyzer. De betekenis staat onder elke ayah (bij een mushaf-pagina onderaan) en blijft zichtbaar als de tekst verborgen is.
 - **Tajweed-kleuren:** zet ze aan onder Vertaling; "Wat betekenen de kleuren?" legt elke kleur uit (madd, ghunnah, qalqalah, ikhfa', idgham, iqlab, stille letters). Bij verborgen tekst blijven ze verborgen.
+- **Synchroniseren** tussen telefoon en laptop via Supabase: log rechts onder "Synchroniseren" in met e-mail en wachtwoord. Ayat, herhaalschema, Mijn woorden, plan, dagdoel en wat de herkenning leerde blijven gelijk; dagtellingen worden per apparaat bijgehouden en opgeteld. De tabel en beveiliging staan in [supabase/hifz_sync.sql](supabase/hifz_sync.sql).
 - **Back-up** van je voortgang als bestand, om veilig te bewaren of over te zetten naar een ander apparaat.
 
 ## Hoe het Tarteel-model je recitatie controleert

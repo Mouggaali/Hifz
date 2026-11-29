@@ -11,7 +11,7 @@
   /* ---------- Opslag (alleen in deze browser) ---------- */
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
-    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } },
+    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); if (store.onSet) store.onSet(k); return true; } catch { return false; } },
     del(k) { try { localStorage.removeItem(k); } catch { /* niets */ } }
   };
 
@@ -1013,6 +1013,7 @@
         else { p.surah = next; p.ayah = 1; }
       }
     }
+    settings.planAt = Date.now();
     saveSettings();
   }
 
@@ -1158,6 +1159,7 @@
         dir
       };
     }
+    settings.planAt = Date.now();
     saveSettings();
     $('#planDlg').close();
     renderPlan();
@@ -1553,11 +1555,16 @@
     P.words = P.words || {};
     const k = wordKey(rec.lem, rec.root);
     let saved;
-    if (P.words[k]) { delete P.words[k]; saved = false; }
-    else { P.words[k] = { ...rec, added: today() }; saved = true; }
+    if (P.words[k]) { removeWord(P, k); saved = false; }
+    else { P.words[k] = { ...rec, added: today(), at: Date.now() }; if (P.wordsDel) delete P.wordsDel[k]; saved = true; }
     store.set('hifz:progress', P);
     renderWords();
     return saved;
+  }
+  function removeWord(P, k) {
+    if (P.words) delete P.words[k];
+    P.wordsDel = P.wordsDel || {};
+    P.wordsDel[k] = Date.now();
   }
   function renderWords() {
     const all = wordsList();
@@ -1658,7 +1665,7 @@
         go.onclick = () => { $('#wordsDlg').close(); loadRange(s, a, a); };
         li.appendChild(go);
         const del = wEl('button', 'link', '✕'); del.type = 'button'; del.title = 'Weghalen uit Mijn woorden';
-        del.onclick = () => { const P = getProgress(); if (P.words) delete P.words[k]; store.set('hifz:progress', P); renderWords(); li.remove(); };
+        del.onclick = () => { const P = getProgress(); removeWord(P, k); store.set('hifz:progress', P); renderWords(); li.remove(); };
         li.appendChild(del);
         ul.appendChild(li);
       }
@@ -1671,7 +1678,7 @@
     if (!r || typeof r !== 'object' || typeof r.loc !== 'string' || !/^\d{1,3}:\d{1,3}:\d{1,3}$/.test(r.loc)) return null;
     const o = { loc: r.loc };
     for (const k of ['f', 'tl', 'en', 'lem', 'root']) if (typeof r[k] === 'string') o[k] = r[k].slice(0, 200);
-    for (const k of ['int', 'ease', 'learned']) if (Number.isFinite(r[k])) o[k] = r[k];
+    for (const k of ['int', 'ease', 'learned', 'at']) if (Number.isFinite(r[k])) o[k] = r[k];
     for (const k of ['lr', 'due', 'since', 'added']) if (isDay(r[k])) o[k] = r[k];
     return o;
   }
@@ -1910,7 +1917,18 @@
       if (!c || typeof k !== 'string' || k.length > 200) continue;
       cur.words = cur.words || {};
       const mine = cur.words[k];
-      if (!mine || (c.lr || c.added || '') > (mine.lr || mine.added || '')) cur.words[k] = c;
+      const newer = !mine || (c.lr || c.added || '') > (mine.lr || mine.added || '') ||
+        ((c.lr || c.added || '') === (mine.lr || mine.added || '') && (c.at || 0) > (mine.at || 0));
+      if (newer) cur.words[k] = c;
+    }
+    // weggehaalde woorden: weg als ze niet ná het weghalen opnieuw bewaard zijn
+    for (const [k, t] of Object.entries(inc.wordsDel || {})) {
+      if (typeof k !== 'string' || k.length > 200 || !Number.isFinite(t)) continue;
+      cur.wordsDel = cur.wordsDel || {};
+      cur.wordsDel[k] = Math.max(cur.wordsDel[k] || 0, t);
+    }
+    for (const [k, t] of Object.entries(cur.wordsDel || {})) {
+      if (cur.words && cur.words[k] && (cur.words[k].at || 0) <= t) delete cur.words[k];
     }
     for (const [k, v] of Object.entries(inc.days || {})) {
       if (!isDay(k) || !v || typeof v !== 'object') continue;
@@ -1945,6 +1963,218 @@
     store.set('hifz:lastBackup', today());
     renderStats();
     toast(`Back-up teruggezet: ${n} ayat bijgewerkt.`);
+  }
+
+  /* ---------- Synchroniseren tussen apparaten (Supabase) ---------- */
+  // Eén rij per gebruiker (tabel hifz_sync, zie supabase/hifz_sync.sql) met je ayat, Mijn woorden,
+  // dagtellingen per apparaat en een paar instellingen. Elke keer: ophalen, samenvoegen, terugschrijven.
+  // De publishable key mag openbaar zijn: de database laat alleen ingelogde gebruikers hun eigen rij zien.
+  const SB_URL = 'https://kupsumlgmlbpamdejjav.supabase.co';
+  const SB_KEY = 'sb_publishable_b_oY6MpQiWumcpCP4cpYww_yuhprKPT';
+  const SB_LIB = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/dist/umd/supabase.js';
+  const SB = { client: null, user: null, busy: false, again: false, timer: null, applying: false };
+  const syncOn = () => !!(SB_URL && SB_KEY);
+  function deviceId() {
+    let d = store.get('hifz:dev', '');
+    if (!/^[a-z0-9]{8,20}$/.test(d)) { d = Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4); store.set('hifz:dev', d); }
+    return d;
+  }
+  const DAY_F = ['a', 'w', 'e', 'n'];
+  function cleanDays(days) {
+    const o = {};
+    for (const [k, v] of Object.entries(days && typeof days === 'object' ? days : {})) {
+      if (!isDay(k) || !v || typeof v !== 'object') continue;
+      const d = {};
+      for (const f of DAY_F) { const x = +v[f]; if (Number.isFinite(x) && x > 0) d[f] = Math.min(x, 1e6); }
+      if (Object.keys(d).length) o[k] = d;
+    }
+    return o;
+  }
+  function sumDays(into, days) {
+    for (const [k, v] of Object.entries(days)) {
+      const d = into[k] || (into[k] = {});
+      for (const f of DAY_F) if (v[f]) d[f] = (d[f] || 0) + v[f];
+    }
+    return into;
+  }
+  // Voegt wat er online staat samen met wat hier staat. Past de voortgang en instellingen hier aan en
+  // geeft terug wat er online moet komen te staan.
+  function mergeRemote(remote) {
+    remote = remote && typeof remote === 'object' ? remote : {};
+    const P = getProgress();
+    const dev = deviceId();
+    // Dagtellingen: per apparaat apart bewaard en opgeteld, zodat oefenen op twee apparaten op
+    // dezelfde dag allebei meetelt. P.days = eigen tellingen + die van de andere apparaten.
+    const daysBy = {};
+    for (const [d, days] of Object.entries(remote.daysBy && typeof remote.daysBy === 'object' ? remote.daysBy : {})) {
+      if (/^[a-z0-9]{8,20}$/.test(d)) daysBy[d] = cleanDays(days);
+    }
+    const others = {};
+    for (const [d, days] of Object.entries(daysBy)) if (d !== dev) sumDays(others, days);
+    // Eerste keer op dit apparaat: een dag die precies gelijk is aan die van de andere apparaten kwam
+    // daarvandaan (bijv. via een back-up) en telt niet nog een keer mee.
+    const sameDay = (x, y) => !!x && !!y && DAY_F.every(f => (x[f] || 0) === (y[f] || 0));
+    const mine = {};
+    for (const [k, v] of Object.entries(cleanDays(P.days))) {
+      const o = (P.syncOthers ? cleanDays(P.syncOthers)[k] : sameDay(v, others[k]) ? others[k] : null) || {}, d = {};
+      for (const f of DAY_F) { const x = (v[f] || 0) - (o[f] || 0); if (x > 0) d[f] = x; }
+      if (Object.keys(d).length) mine[k] = d;
+    }
+    P.days = sumDays(JSON.parse(JSON.stringify(mine)), others);
+    P.syncOthers = others;
+    daysBy[dev] = mine;
+    // Ayat en woorden: per ayah/woord wint de versie die het laatst is geoefend.
+    mergeProgress(P, { ayat: remote.ayat, words: remote.words, wordsDel: remote.wordsDel });
+    SB.applying = true;
+    store.set('hifz:progress', P);
+    // Instellingen: plan en dagdoel (nieuwste wint) en wat de herkenning van je correcties leerde.
+    const s = remote.settings && typeof remote.settings === 'object' ? remote.settings : {};
+    if (Number.isFinite(s.planAt) && s.planAt > (settings.planAt || 0) && validPlanAny(s.plan)) { settings.plan = cleanPlan(s.plan); settings.planAt = s.planAt; }
+    if (Number.isFinite(s.goalAt) && s.goalAt > (settings.goalAt || 0) && Number.isFinite(s.goal) && s.goal >= 1 && s.goal <= 1000) { settings.goal = s.goal; settings.goalAt = s.goalAt; }
+    mergeLearn(s);
+    saveSettings();
+    SB.applying = false;
+    return {
+      v: 1, ayat: P.ayat, words: P.words || {}, wordsDel: P.wordsDel || {}, daysBy,
+      settings: { plan: settings.plan || null, planAt: settings.planAt || 0, goal: settings.goal, goalAt: settings.goalAt || 0, fcAlias: settings.fcAlias || [], fcStrict: settings.fcStrict || [] }
+    };
+  }
+  function validPlanAny(p) {
+    if (!p || typeof p !== 'object') return false;
+    if (p.unit === 'page') return Number.isInteger(p.page) && p.page >= 1 && p.page <= 604 && [1, 2, 4].includes(p.parts) && Number.isInteger(p.part || 0) && (p.part || 0) >= 0 && (p.part || 0) < p.parts;
+    return validPlan(p);
+  }
+  function cleanPlan(p) {
+    const dir = p.dir === 'down' ? 'down' : 'up';
+    if (p.unit === 'page') return { unit: 'page', page: p.page, part: p.part || 0, parts: p.parts, dir, done: !!p.done };
+    return { unit: 'ayah', surah: p.surah, ayah: p.ayah, perDay: p.perDay, dir, done: !!p.done };
+  }
+  function loadSbLib() {
+    if (window.supabase && window.supabase.createClient) return Promise.resolve(window.supabase);
+    return new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = SB_LIB; s.crossOrigin = 'anonymous';
+      s.onload = () => window.supabase ? res(window.supabase) : rej(new Error('bibliotheek niet geladen'));
+      s.onerror = () => rej(new Error('geen verbinding'));
+      document.head.appendChild(s);
+    });
+  }
+  async function sbClient() {
+    if (!SB.client) {
+      const lib = await loadSbLib();
+      SB.client = lib.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
+      SB.client.auth.onAuthStateChange((ev, session) => {
+        const was = SB.user && SB.user.id;
+        SB.user = session ? session.user : null;
+        renderSync();
+        if (SB.user && SB.user.id !== was) setTimeout(() => syncNow(true), 0);
+      });
+    }
+    return SB.client;
+  }
+  function syncMsg(msg, kind) {
+    const el = $('#syncStatus');
+    el.textContent = msg || '';
+    el.className = 'note' + (kind ? ' ' + kind : '');
+  }
+  function renderSync() {
+    const box = $('#syncBox');
+    if (!box) return;
+    box.hidden = !syncOn();
+    $('#syncForm').hidden = !!SB.user;
+    $('#syncIn').hidden = !SB.user;
+    if (SB.user) {
+      $('#syncWho').textContent = `Ingelogd als ${SB.user.email || 'gebruiker'}. Je voortgang wordt automatisch bijgehouden op al je apparaten.`;
+      const t = store.get('hifz:lastSync', 0);
+      if (!SB.busy && t) syncMsg(`Laatst gesynchroniseerd: ${new Date(t).toLocaleString('nl-NL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`, 'ok');
+    }
+  }
+  async function syncNow(quiet) {
+    if (!syncOn() || !SB.user) return false;
+    if (SB.busy) { SB.again = true; return false; }
+    SB.busy = true; clearTimeout(SB.timer);
+    if (!quiet) syncMsg('Bezig met synchroniseren…');
+    try {
+      const c = await sbClient();
+      const { data: row, error } = await c.from('hifz_sync').select('data').eq('user_id', SB.user.id).maybeSingle();
+      if (error) throw error;
+      const blob = mergeRemote(row && row.data);
+      const { error: e2 } = await c.from('hifz_sync').upsert({ user_id: SB.user.id, data: blob, updated_at: new Date().toISOString() });
+      if (e2) throw e2;
+      store.set('hifz:lastSync', Date.now());
+      SB.busy = false;
+      renderSync(); renderStats(); renderLearn();
+      $('#goal').value = settings.goal;
+      if (!quiet) toast('Gesynchroniseerd ✓');
+      return true;
+    } catch (e) {
+      SB.busy = false;
+      syncMsg(navigator.onLine === false ? 'Geen internet: je voortgang wordt gesynchroniseerd zodra je weer online bent.' : `Synchroniseren lukte niet (${(e && e.message) || e}).`, 'warn');
+      return false;
+    } finally {
+      if (SB.again) { SB.again = false; scheduleSync(); }
+    }
+  }
+  function scheduleSync(ms = 4000) {
+    if (!syncOn() || !SB.user) return;
+    clearTimeout(SB.timer);
+    SB.timer = setTimeout(() => syncNow(true), ms);
+  }
+  store.onSet = k => { if (!SB.applying && (k === 'hifz:progress' || k === 'hifz:settings')) scheduleSync(); };
+  async function signIn(create) {
+    const email = $('#syncEmail').value.trim(), pass = $('#syncPass').value;
+    if (!/^\S+@\S+\.\S+$/.test(email)) { syncMsg('Vul een geldig e-mailadres in.', 'warn'); return; }
+    if (pass.length < 8) { syncMsg('Kies een wachtwoord van minstens 8 tekens.', 'warn'); return; }
+    syncMsg(create ? 'Account maken…' : 'Inloggen…');
+    try {
+      const c = await sbClient();
+      if (create) {
+        const { data, error } = await c.auth.signUp({ email, password: pass, options: { emailRedirectTo: location.origin + location.pathname } });
+        if (error) throw error;
+        $('#syncPass').value = '';
+        if (!data.session) syncMsg('Bijna klaar: open de bevestigingsmail van Supabase en klik op de link. Log daarna hier in.', 'ok');
+      } else {
+        const { error } = await c.auth.signInWithPassword({ email, password: pass });
+        if (error) throw error;
+        $('#syncPass').value = '';
+      }
+    } catch (e) {
+      const m = String((e && e.message) || e);
+      syncMsg(/invalid login/i.test(m) ? 'E-mail of wachtwoord klopt niet.' : /not confirmed/i.test(m) ? 'Je e-mailadres is nog niet bevestigd. Klik eerst op de link in de mail van Supabase.' : /already registered/i.test(m) ? 'Er bestaat al een account met dit e-mailadres. Log in.' : `Dat lukte niet (${m}).`, 'warn');
+    }
+  }
+  async function signOut() {
+    await syncNow(true);
+    try { await (await sbClient()).auth.signOut(); } catch { /* niet erg */ }
+    SB.user = null;
+    syncMsg('Uitgelogd. Je voortgang blijft op dit apparaat staan.');
+    renderSync();
+  }
+  async function initSync() {
+    renderSync();
+    if (!syncOn()) return;
+    $('#syncForm').addEventListener('submit', e => { e.preventDefault(); signIn(false); });
+    $('#syncUp').addEventListener('click', () => signIn(true));
+    $('#syncNowBtn').addEventListener('click', () => syncNow(false));
+    $('#syncOutBtn').addEventListener('click', signOut);
+    document.addEventListener('visibilitychange', () => {
+      if (!SB.user) return;
+      if (document.visibilityState === 'hidden' && SB.timer) syncNow(true); // nog niet verstuurde wijzigingen
+      else if (document.visibilityState === 'visible' && Date.now() - store.get('hifz:lastSync', 0) > 60000) syncNow(true);
+    });
+    if (window.addEventListener) window.addEventListener('online', () => scheduleSync(500));
+    // Alleen de bibliotheek laden als je eerder hebt ingelogd (of terugkomt van de bevestigingsmail).
+    let hasSession = /access_token|code=/.test(location.hash + location.search);
+    try { for (let i = 0; i < localStorage.length; i++) if (/^sb-.*-auth-token$/.test(localStorage.key(i) || '')) hasSession = true; } catch { /* geen opslag */ }
+    if (hasSession) {
+      try {
+        const c = await sbClient();
+        const { data } = await c.auth.getSession();
+        SB.user = data.session ? data.session.user : null;
+        renderSync();
+        if (SB.user) syncNow(true);
+      } catch { syncMsg('Synchroniseren is nu niet bereikbaar.', 'warn'); }
+    }
   }
 
   function renderBackup() {
@@ -3016,7 +3246,7 @@
     $('#loop').checked = !!settings.loop;
     $('#loop').addEventListener('change', e => { settings.loop = e.target.checked; saveSettings(); });
     $('#goal').value = settings.goal;
-    $('#goal').addEventListener('change', e => { settings.goal = clamp(+e.target.value || 10, 1, 1000); e.target.value = settings.goal; saveSettings(); renderStats(); });
+    $('#goal').addEventListener('change', e => { settings.goal = clamp(+e.target.value || 10, 1, 1000); settings.goalAt = Date.now(); e.target.value = settings.goal; saveSettings(); renderStats(); });
 
     $('#micBtn').addEventListener('click', () => S.listening ? stopListening() : startListening());
     $('#playBtn').addEventListener('click', () => play.on ? stopAudio() : startAudio(S.finished ? 0 : currentAyah()));
@@ -3128,12 +3358,13 @@
     }
     renderStats();
     backupReminder();
+    initSync();
     if (settings.view === 'page') loadPages(settings.page || 1, settings.pageTo || settings.page || 1);
     else loadRange(settings.surah, settings.from, settings.to);
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).

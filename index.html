@@ -194,6 +194,26 @@
     <h3>Om te herhalen</h3>
     <ul id="weak" class="weak"></ul>
     </section>
+    <section class="sync" id="syncBox" hidden>
+      <h3>Synchroniseren</h3>
+      <form id="syncForm" autocomplete="on">
+        <p class="note">Log in om je voortgang, plan en Mijn woorden op je telefoon en laptop gelijk te houden.</p>
+        <label class="fld"><span>E-mail</span><input type="email" id="syncEmail" autocomplete="username" inputmode="email"></label>
+        <label class="fld"><span>Wachtwoord (minstens 8 tekens)</span><input type="password" id="syncPass" autocomplete="current-password"></label>
+        <div class="two sync-btns">
+          <button class="btn primary" type="submit">Inloggen</button>
+          <button class="btn" type="button" id="syncUp">Account maken</button>
+        </div>
+      </form>
+      <div id="syncIn" hidden>
+        <p class="note" id="syncWho"></p>
+        <div class="two sync-btns">
+          <button class="btn" type="button" id="syncNowBtn">Nu synchroniseren</button>
+          <button class="btn" type="button" id="syncOutBtn">Uitloggen</button>
+        </div>
+      </div>
+      <p class="note" id="syncStatus"></p>
+    </section>
     <section class="backup">
       <h3>Back-up</h3>
       <p class="note" id="bkInfo"></p>
