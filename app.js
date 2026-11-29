@@ -1756,7 +1756,27 @@
   // Overgeslagen ayah: bij elke ayah-grens in het venster wordt ook "de woorden ervóór zijn
   // overgeslagen" gewogen. Dat wint alleen als het de opname duidelijk beter verklaart (SKIP_MARGIN).
   const END_DELTA = 0.3, END_LAMBDA = 0.3, SKIP_MARGIN = 0.5;
+  // Spreektempo: het model "kent" bekende ayat (zoals Al-Fatiha) zo goed dat het woorden die je nog
+  // niet zei soms ook aannemelijk vindt. Daarom telt mee hoeveel letters er in de tijd dat je sprak
+  // passen: snelle recitatie haalt ±10 letters per seconde. Elke letter boven dat budget kost punten.
+  const RATE_LPS = 12, RATE_SLACK = 5, RATE_COST = 0.25;
+  const letterCount = t => (t.match(/[ء-يٱ]/g) || []).length;
+  // Duur van het gesproken deel (eerste tot laatste luide frame van 30 ms), in seconden.
+  function speechSpan(audio) {
+    if (!audio || !audio.length) return Infinity;
+    const F = 480, e = [];
+    for (let i = 0; i + F <= audio.length; i += F) { let s = 0; for (let j = i; j < i + F; j++) s += audio[j] * audio[j]; e.push(Math.sqrt(s / F)); }
+    if (!e.length) return Infinity;
+    const p95 = e.slice().sort((a, b) => a - b)[Math.floor(0.95 * (e.length - 1))];
+    const thr = Math.max(0.004, 0.1 * p95);
+    let a = -1, b = -1;
+    e.forEach((x, i) => { if (x > thr) { if (a < 0) a = i; b = i; } });
+    return a < 0 ? 0 : (b - a + 1) * 0.03;
+  }
   function chooseRange(job, scores, base, eot) {
+    if (job.span == null) job.span = speechSpan(job.audio);
+    const budget = RATE_LPS * job.span + RATE_SLACK;
+    const lettersOf = k => letterCount(S.units[job.u0 + k] ? S.units[job.u0 + k].text : '');
     if (!base) { // zonder basislijn: alleen op de absolute score
       let acc = 0, best = 0, end = -1;
       for (let k = 0; k < scores.length; k++) { acc += scores[k] - VERIFY_THR; if (acc > best) { best = acc; end = k; } }
@@ -1764,10 +1784,11 @@
     }
     const gain = scores.map((s, i) => s - base[i] - END_DELTA);
     const from = s0 => {
-      let acc = 0, best = 0, end = -1;
+      let acc = 0, best = 0, end = -1, letters = 0;
       for (let k = s0; k < gain.length; k++) {
         acc += gain[k];
-        const j = acc + END_LAMBDA * (eot ? eot[k] : 0);
+        letters += lettersOf(k);
+        const j = acc + END_LAMBDA * (eot ? eot[k] : 0) - RATE_COST * Math.max(0, letters - budget);
         if (j > best) { best = j; end = k; }
       }
       return { start: s0, end, best };
