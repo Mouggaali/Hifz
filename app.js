@@ -604,6 +604,7 @@
         (vis === 'hidden' || (vis === 'hints' && i !== S.ayahs[w.ai].start));
       if (hidden) cls += ' hid';
       if (i === p && !S.finished) cls += ' cur';
+      if (w.diff && !hidden) cls += ' diff';
       w.el.className = cls;
     }
     if (S.listening && p !== lastScrolled && S.words[p]) {
@@ -793,7 +794,7 @@
     const { err, hints, perfect } = commitRecord(a, P, effVis() === 'hidden', today());
     store.set('hifz:progress', P);
     renderStats();
-    if (G) return; // de leermodus geeft zelf feedback per stap
+    if (G || T || MD) return; // de leermodus, toets en mutashabihat-oefening geven zelf feedback
     if (perfect) toast(`Ayah ${a.num} foutloos ✓`);
     else toast(`Ayah ${a.num}: ${err} fout${err === 1 ? '' : 'en'}${hints ? `, ${hints} hint${hints === 1 ? '' : 's'}` : ''}`, 'warn');
   }
@@ -965,7 +966,7 @@
     }
     store.set('hifz:progress', P);
     renderStats();
-    toast(added ? `${added} ayat toegevoegd aan je herhaalschema` : 'Deze ayat staan al in je herhaalschema');
+    toast(added ? `${added} ${added === 1 ? 'ayah' : 'ayat'} toegevoegd aan je herhaalschema` : 'Deze ayat staan al in je herhaalschema');
   }
 
   // Ayat die vandaag herhaald moeten worden, samengevoegd tot aaneengesloten stukken.
@@ -1168,6 +1169,8 @@
 
   /* ---------- Leermodus: stap voor stap ---------- */
   let G = null; // { keys, steps, i, tries, isPlan, plan }
+  let T = null;  // overhoren: { qs, i, res, surah }
+  let MD = null; // gelijkende ayat oefenen: { pair, list, steps, i, res }
   function buildSteps(keys) {
     const multi = new Set(keys.map(k => k[0])).size > 1;
     const name = ([sn, a]) => multi ? `${surahEn(sn)} ${a}` : `ayah ${a}`;
@@ -1266,6 +1269,23 @@
   }
   function renderGuide() {
     const el = $('#guide');
+    if (T || MD) {
+      el.hidden = false;
+      if (T) {
+        const q = T.qs[T.i];
+        $('#gStep').textContent = `Overhoren · vraag ${T.i + 1} van ${T.qs.length}`;
+        $('#gTitle').textContent = `${surahEn(q.s)} ${q.s}:${q.a}`;
+        $('#gHint').textContent = 'Luister naar het begin en reciteer verder uit je hoofd, tot het einde van de volgende ayah.';
+        $('#gBar').style.width = (100 * T.i / T.qs.length) + '%';
+      } else {
+        const st = MD.steps[MD.i];
+        $('#gStep').textContent = `Gelijkende ayat · ${MD.i + 1} van 2`;
+        $('#gTitle').textContent = `Reciteer ${surahEn(st.target[0])} ${st.target[0]}:${st.target[1]}`;
+        $('#gHint').textContent = st.keys.length > 1 ? 'De ayah ervoor staat er al. Reciteer daarna de juiste variant uit je hoofd.' : 'Dit is de eerste ayah van de surah. Reciteer hem uit je hoofd.';
+        $('#gBar').style.width = (50 * MD.i) + '%';
+      }
+      return;
+    }
     if (!G) { el.hidden = true; return; }
     el.hidden = false;
     const step = G.steps[G.i];
@@ -1369,7 +1389,8 @@
       [fromRecitation ? `Je reciteerde iets dat bijna gelijk is aan een andere ayah. Je bent nu bij ${surahEn(s)} ${s}:${a}.` : 'Deze ayat lijken sterk op elkaar. Let op waar ze verschillen.',
        ...list.map(x => ({ l: `${surahEn(x.s)} ${x.s}:${x.a}`, v: x.run ? `zelfde zin van ${x.run} woorden` : `${Math.round(100 * x.score)}% gelijk` })),
        ...trLines],
-      [...list.slice(0, 3).map(x => ({ label: `Open ${x.s}:${x.a}`, fn: () => loadRange(x.s, Math.max(1, x.a - 1), Math.min(S.list[x.s - 1].count, x.a + 1)) })),
+      [...list.slice(0, 2).map(x => ({ label: `Open ${x.s}:${x.a}`, fn: () => loadRange(x.s, Math.max(1, x.a - 1), Math.min(S.list[x.s - 1].count, x.a + 1)) })),
+       { label: 'Verschillen oefenen', fn: () => { const pr = [s + ':' + a, list[0].s + ':' + list[0].a].sort(cmpKey); showMutPair({ key: pr.join('|'), A: pr[0].split(':').map(Number), B: pr[1].split(':').map(Number), run: list[0].run }, null); } },
        { label: 'Sluiten', primary: true, fn: () => {} }]);
   }
   // ≈-knopjes bij ayat die op een andere ayah lijken.
@@ -1388,6 +1409,348 @@
       if (host) host.appendChild(b);
       A.simEl = b;
     }
+  }
+
+
+  /* ---------- Opstapwoorden ---------- */
+  // Woorden die al klaarstaan (zichtbaar, tellen niet als fout): het begin van een toetsvraag, of de
+  // ayah vóór een gelijkende ayah. De herkenning begint pas na deze woorden.
+  function presetPrompt(n) {
+    n = Math.min(n, S.words.length);
+    for (let i = 0; i < n; i++) S.status[i] = 'prompt';
+    S.p = n; S.mism = 0;
+    if (typeof M !== 'undefined') M.utt = null;
+    render();
+  }
+  function stopDrills() {
+    if (!T && !MD) return;
+    T = null; MD = null;
+    S.visOverride = null;
+    for (const w of S.words) w.diff = false;
+    renderGuide();
+    render();
+  }
+  const errHints = () => ({
+    err: S.status.filter(x => x === 'err').length,
+    hints: S.status.filter(x => x === 'hint').length + S.ayahs.reduce((t, a) => t + a.peeks, 0)
+  });
+  const resultText = r => r.skipped ? 'overgeslagen' : !r.err && !r.hints ? 'foutloos'
+    : `${r.err} fout${r.err === 1 ? '' : 'en'}${r.hints ? `, ${r.hints} hint${r.hints === 1 ? '' : 's'}` : ''}`;
+
+  /* ---------- Overhoren ---------- */
+  // Zoals een leraar: de app geeft het begin van een ayah die je kent, jij reciteert verder (die ayah
+  // en de volgende). Zwakke en vandaag te herhalen ayat komen vaker aan de beurt.
+  function quizCandidates(onlySurah) {
+    const P = getProgress(), td = today(), out = [];
+    for (const [k, r] of Object.entries(P.ayat)) {
+      if (!r.learned) continue;
+      const [sn, a] = k.split(':').map(Number);
+      if (!S.list[sn - 1] || (onlySurah && sn !== onlySurah)) continue;
+      out.push({ s: sn, a, w: strength(r) === 'weak' ? 3 : r.due <= td ? 2 : 1 });
+    }
+    return out;
+  }
+  function pickQuiz(n, onlySurah) {
+    const cands = quizCandidates(onlySurah), out = [];
+    while (out.length < n && cands.length) {
+      const tot = cands.reduce((t, c) => t + c.w, 0);
+      let x = Math.random() * tot, j = 0;
+      while (j < cands.length - 1 && (x -= cands[j].w) > 0) j++;
+      const c = cands.splice(j, 1)[0];
+      // liever geen twee vragen vlak na elkaar in dezelfde surah (als er genoeg keus is)
+      if (out.some(o => o.s === c.s && Math.abs(o.a - c.a) <= 1) && cands.length >= n - out.length) continue;
+      out.push(c);
+    }
+    return out;
+  }
+  function startQuiz(onlySurah) {
+    if (S.list.length !== 114) return;
+    const qs = pickQuiz(5, onlySurah);
+    if (qs.length < (onlySurah ? 1 : 2)) {
+      toast(onlySurah ? 'Je kent nog geen ayat uit deze surah. Leer er eerst een paar.' : 'Leer eerst een paar ayat, dan kan de app je overhoren.', 'warn');
+      return;
+    }
+    if (G) endGuide();
+    MD = null;
+    T = { qs, i: 0, res: [], surah: onlySurah || 0 };
+    runQuizStep();
+  }
+  // Het begin van de ayah laten horen: woord voor woord (woordaudio van quran.com).
+  const promptAudio = typeof Audio === 'function' ? new Audio() : null;
+  function playWords(locs) {
+    return locs.reduce((pr, loc) => pr.then(() => new Promise(res => {
+      if (!promptAudio || !T) return res();
+      let done = false;
+      const end = () => { if (!done) { done = true; res(); } };
+      promptAudio.onended = end; promptAudio.onerror = end;
+      setTimeout(end, 4000);
+      promptAudio.src = wordAudioUrl(loc);
+      const pl = promptAudio.play && promptAudio.play();
+      if (pl && pl.catch) pl.catch(end);
+    })), Promise.resolve());
+  }
+  async function runQuizStep() {
+    const t = T;
+    if (!t) return;
+    const idx = t.i, q = t.qs[idx], meta = S.list[q.s - 1];
+    const keys = [[q.s, q.a]];
+    if (q.a < meta.count) keys.push([q.s, q.a + 1]);
+    renderGuide();
+    await loadKeys(keys, true);
+    if (T !== t || t.i !== idx) return;
+    S.visOverride = 'hidden';
+    const A = S.ayahs[0], len = A.end - A.start;
+    const k = Math.max(1, Math.min(3, len - 1, Math.ceil(len / 3)));
+    presetPrompt(A.start + k);
+    if (S.p >= S.words.length) { quizStepFinished(true); return; } // niets meer te reciteren
+    renderGuide();
+    const locs = [];
+    for (let j = 1; j <= k; j++) locs.push(`${q.s}:${q.a}:${j}`);
+    await playWords(locs);
+    if (T === t && t.i === idx && !S.finished) startListening();
+  }
+  function quizStepFinished(skipped) {
+    const t = T;
+    if (!t) return;
+    stopListening(); stopAudio();
+    const q = t.qs[t.i], { err, hints } = errHints();
+    const r = { s: q.s, a: q.a, err, hints, skipped: !!skipped };
+    t.res.push(r);
+    if (!skipped) toast(!err && !hints ? 'Foutloos! ✓' : resultText(r), err + hints ? 'warn' : '');
+    const idx = t.i;
+    setTimeout(() => {
+      if (T !== t || t.i !== idx) return;
+      t.i++;
+      if (t.i >= t.qs.length) quizDone(); else runQuizStep();
+    }, skipped ? 0 : 1200);
+  }
+  function quizDone() {
+    const t = T;
+    stopDrills();
+    const done = t.res.filter(r => !r.skipped), perfect = done.filter(r => !r.err && !r.hints).length;
+    const P = getProgress();
+    P.quiz = P.quiz || { n: 0, perfect: 0, rounds: 0 };
+    P.quiz.n += done.length; P.quiz.perfect += perfect; P.quiz.rounds += 1;
+    store.set('hifz:progress', P);
+    renderStats();
+    showDialog('Overhoring klaar',
+      [[done.length ? Math.round(100 * perfect / done.length) + '%' : '–', 'foutloos'], [perfect, 'goed'], [done.length - perfect, 'met fouten']],
+      t.res.map(r => ({ l: `${surahEn(r.s)} ${r.s}:${r.a}`, cls: r.skipped ? '' : !r.err && !r.hints ? 'good' : 'bad', v: resultText(r) })),
+      [{ label: 'Sluiten', fn: () => {} }, { label: 'Nog een ronde', primary: true, fn: () => startQuiz(t.surah) }]);
+  }
+
+  /* ---------- Gelijkende ayat (mutashabihat) oefenen ---------- */
+  const cmpKey = (x, y) => { const [a1, b1] = x.split(':').map(Number), [a2, b2] = y.split(':').map(Number); return a1 - a2 || b1 - b2; };
+  // Welke woorden hebben twee ayat gemeen (langste gemeenschappelijke reeks)? -> [maskA, maskB]
+  function lcsMask(x, y) {
+    const a = x.map(noAlef), b = y.map(noAlef), n = a.length, m = b.length;
+    const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    const ma = new Array(n).fill(false), mb = new Array(m).fill(false);
+    let i = 0, j = 0;
+    while (i < n && j < m) {
+      if (a[i] === b[j]) { ma[i] = mb[j] = true; i++; j++; }
+      else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
+    }
+    return [ma, mb];
+  }
+  // Ruimer dan similarAyat (de ≈-tekens): ook ayat die op meerdere plekken net anders zijn, zoals 2:58 en
+  // 7:161. Gelijk = woorden die in dezelfde volgorde in beide ayat staan (≥ 5 woorden en ≥ 60% van de kortste).
+  function mutSimilar(sn, a) {
+    if (!Q.ayat) return [];
+    const id = Q.byKey.get(sn + ':' + a), x = Q.ayat[id];
+    if (!x || x.w.length < 4) return [];
+    const out = [];
+    for (const [j, n] of sharedCounts(x.bg)) {
+      if (j === id || n < 2) continue;
+      const y = Q.ayat[j], short = Math.min(x.w.length, y.w.length);
+      const [m] = lcsMask(x.w, y.w), l = m.filter(Boolean).length;
+      if (l >= 5 && l / short >= 0.6) out.push({ s: y.s, a: y.a, run: l, same: l === x.w.length && l === y.w.length, score: l / short });
+    }
+    return out.sort((p1, p2) => p2.score - p1.score || p2.run - p1.run).slice(0, 5);
+  }
+  // Paren gelijkende ayat waarvan je er minstens één kent (letterlijk gelijke ayat tellen niet: daar valt
+  // geen verschil te oefenen).
+  let mutCache = null;
+  function mutPairs() {
+    if (!Q.ayat) return [];
+    const P = getProgress();
+    const learned = Object.keys(P.ayat).filter(k => P.ayat[k].learned);
+    const sig = learned.length + ':' + Object.keys(P.mut || {}).length;
+    if (mutCache && mutCache.sig === sig) return mutCache.list;
+    const L = new Set(learned), seen = new Set(), out = [];
+    for (const k of learned) {
+      const [sn, a] = k.split(':').map(Number);
+      for (const y of mutSimilar(sn, a)) {
+        const k2 = y.s + ':' + y.a, pair = [k, k2].sort(cmpKey), key = pair.join('|');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (y.same) continue; // letterlijk gelijk: geen verschil om te oefenen
+        out.push({ key, A: pair[0].split(':').map(Number), B: pair[1].split(':').map(Number), run: y.run, both: L.has(pair[0]) && L.has(pair[1]), done: (P.mut || {})[key] || '' });
+      }
+    }
+    out.sort((p1, p2) => (p2.both - p1.both) || ((p1.done ? 1 : 0) - (p2.done ? 1 : 0)) || p2.run - p1.run);
+    mutCache = { sig, list: out };
+    return out;
+  }
+  async function ayahTokens(sn, a) {
+    const ayat = await loadSurahText(sn);
+    let toks = tokenize(ayat[a - 1].t);
+    if (a === 1 && sn !== 1 && sn !== 9 && toks.length > 4 && BISM.every((b, i) => toks[i].n === b)) toks = toks.slice(4);
+    return toks;
+  }
+  function wpButtons(list) {
+    const act = $('#wpActions');
+    act.innerHTML = '';
+    for (const [label, primary, fn] of list) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn' + (primary ? ' primary' : ''); b.textContent = label;
+      b.onclick = fn;
+      act.appendChild(b);
+    }
+  }
+  async function showMutList() {
+    $('#wpTitle').textContent = 'Gelijkende ayat';
+    const body = $('#wpBody');
+    body.innerHTML = '<p class="note">Gelijkende ayat zoeken…</p>';
+    wpButtons([['Sluiten', true, () => $('#wordsDlg').close()]]);
+    if (!$('#wordsDlg').open) $('#wordsDlg').showModal();
+    try { await loadQuranIndex(); } catch { body.innerHTML = '<p class="note">De Koran-index kon niet geladen worden. Controleer je internet.</p>'; return; }
+    const list = mutPairs();
+    body.innerHTML = '';
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.textContent = list.length
+      ? 'Ayat uit wat je kent die bijna gelijk zijn aan een andere ayah. Tik op een paar om de verschillen te zien en ze te oefenen.'
+      : 'Nog geen gelijkende ayat gevonden in wat je kent. Leer meer ayat, of open een ayah met een ≈-teken.';
+    body.appendChild(p);
+    const ul = document.createElement('ul');
+    ul.className = 'mut-list';
+    for (const x of list.slice(0, 60)) {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button';
+      const t = document.createElement('span'); t.className = 'ml-t'; t.textContent = `${surahEn(x.A[0])} ${x.A.join(':')}  ≈  ${surahEn(x.B[0])} ${x.B.join(':')}`;
+      const sb = document.createElement('span'); sb.className = 'ml-s';
+      sb.textContent = `${x.run} woorden gelijk${x.both ? '' : ' · één ervan ken je nog niet'}${x.done ? ` · geoefend ${fmtDay(x.done)}` : ''}`;
+      b.appendChild(t); b.appendChild(sb);
+      if (x.done) b.classList.add('done');
+      b.onclick = () => showMutPair(x, list);
+      li.appendChild(b);
+      ul.appendChild(li);
+    }
+    body.appendChild(ul);
+  }
+  async function showMutPair(pair, list) {
+    $('#wpTitle').textContent = 'Zoek de verschillen';
+    const body = $('#wpBody');
+    body.innerHTML = '<p class="note">Laden…</p>';
+    if (!$('#wordsDlg').open) $('#wordsDlg').showModal();
+    let ta, tb;
+    try { [ta, tb] = await Promise.all([ayahTokens(...pair.A), ayahTokens(...pair.B)]); }
+    catch { body.innerHTML = '<p class="note">De tekst kon niet geladen worden. Controleer je internet.</p>'; return; }
+    const [ma, mb] = lcsMask(ta.map(t => t.n), tb.map(t => t.n));
+    body.innerHTML = '';
+    const block = (key, toks, mask) => {
+      const d = document.createElement('div');
+      d.className = 'mut-ayah';
+      const h = document.createElement('div'); h.className = 'mut-h'; h.textContent = `${surahEn(key[0])} ${key[0]}:${key[1]}`;
+      const ar = document.createElement('div'); ar.className = 'mut-ar'; ar.dir = 'rtl'; ar.lang = 'ar';
+      toks.forEach((tk, i) => {
+        const w = document.createElement('span');
+        w.textContent = tk.d;
+        if (!mask[i]) w.className = 'mut-diff';
+        ar.appendChild(w); ar.appendChild(document.createTextNode(' '));
+      });
+      d.appendChild(h); d.appendChild(ar);
+      return d;
+    };
+    body.appendChild(block(pair.A, ta, ma));
+    body.appendChild(block(pair.B, tb, mb));
+    if (trOn()) {
+      for (const key of [pair.A, pair.B]) {
+        try {
+          const t = (await loadTranslation(key[0], settings.tr))[key[1] - 1];
+          if (t) { const q = document.createElement('p'); q.className = 'mut-tr'; q.textContent = `${key[0]}:${key[1]} — ${t}`; body.appendChild(q); }
+        } catch { /* zonder vertaling */ }
+      }
+    }
+    const note = document.createElement('p');
+    note.className = 'note';
+    note.textContent = 'Geel = woorden die verschillen. Bij het oefenen zie je eerst de ayah ervoor, en dan reciteer je de juiste variant uit je hoofd.';
+    body.appendChild(note);
+    const btns = [['Sluiten', false, () => $('#wordsDlg').close()]];
+    if (list) btns.unshift(['Terug', false, () => showMutList()]);
+    btns.push(['Oefen dit paar', true, () => { $('#wordsDlg').close(); startMutDrill(pair, list); }]);
+    wpButtons(btns);
+  }
+  function startMutDrill(pair, list) {
+    if (G) endGuide();
+    T = null;
+    const steps = [pair.A, pair.B].map(([sn, a]) => ({ target: [sn, a], keys: a > 1 ? [[sn, a - 1], [sn, a]] : [[sn, a]] }));
+    MD = { pair, list: list || null, steps, i: 0, res: [] };
+    runMutStep();
+  }
+  async function runMutStep() {
+    const d = MD;
+    if (!d) return;
+    const idx = d.i, step = d.steps[idx];
+    renderGuide();
+    const other = d.steps[1 - idx].target;
+    let otherToks = [];
+    try { otherToks = await ayahTokens(...other); } catch { /* zonder markering */ }
+    await loadKeys(step.keys, true);
+    if (MD !== d || d.i !== idx) return;
+    S.visOverride = 'hidden';
+    const T0 = S.ayahs[S.ayahs.length - 1];
+    const tw = S.words.slice(T0.start, T0.end);
+    const [mask] = lcsMask(tw.map(w => w.n), otherToks.map(t => t.n));
+    tw.forEach((w, i) => { w.diff = otherToks.length > 0 && !mask[i]; });
+    presetPrompt(step.keys.length > 1 ? S.ayahs[0].end : 0);
+    renderGuide();
+    startListening();
+  }
+  function mutStepFinished(skipped) {
+    const d = MD;
+    if (!d) return;
+    stopListening(); stopAudio();
+    const step = d.steps[d.i], { err, hints } = errHints();
+    const diffErr = S.words.filter((w, i) => w.diff && (S.status[i] === 'err' || S.status[i] === 'hint')).length;
+    const diffAll = S.words.filter(w => w.diff).length;
+    const r = { s: step.target[0], a: step.target[1], err, hints, diffErr, diffAll, skipped: !!skipped };
+    d.res.push(r);
+    render(); // na afloop: de verschillende woorden zichtbaar onderstreept
+    if (!skipped) toast(!err && !hints ? 'Foutloos! ✓' : resultText(r), err + hints ? 'warn' : '');
+    const idx = d.i;
+    setTimeout(() => {
+      if (MD !== d || d.i !== idx) return;
+      d.i++;
+      if (d.i >= d.steps.length) mutDone(); else runMutStep();
+    }, skipped ? 0 : 1400);
+  }
+  function mutDone() {
+    const d = MD;
+    MD = null; T = null;
+    S.visOverride = 'visible'; // laat beide varianten na afloop zien
+    renderGuide(); render();
+    const P = getProgress();
+    if (d.res.some(r => !r.skipped)) {
+      P.mut = P.mut || {};
+      P.mut[d.pair.key] = today();
+      store.set('hifz:progress', P);
+      mutCache = null;
+      renderStats();
+    }
+    const list = d.list || [];
+    const pos = list.findIndex(x => x.key === d.pair.key);
+    const next = pos >= 0 ? list[pos + 1] : null;
+    const actions = [{ label: 'Sluiten', fn: () => { S.visOverride = null; render(); } }, { label: 'Nog eens', fn: () => startMutDrill(d.pair, d.list) }];
+    if (next) actions.push({ label: 'Volgend paar', primary: true, fn: () => showMutPair(next, list) });
+    else actions[1].primary = true;
+    showDialog('Gelijkende ayat geoefend', [],
+      d.res.map(r => ({ l: `${surahEn(r.s)} ${r.s}:${r.a}`, cls: r.skipped ? '' : !r.err && !r.hints ? 'good' : 'bad',
+        v: r.skipped ? 'overgeslagen' : `${resultText(r)}${r.diffAll ? ` · verschillende woorden ${r.diffAll - r.diffErr}/${r.diffAll} goed` : ''}` })),
+      actions);
   }
 
   /* ---------- Woordvenster: betekenis en wortel van een woord ---------- */
@@ -1936,6 +2299,16 @@
       cur.ach = cur.ach || {};
       if (!cur.ach[k] || v < cur.ach[k]) cur.ach[k] = v;
     }
+    if (inc.quiz && typeof inc.quiz === 'object') {
+      const q = cur.quiz || {};
+      for (const f of ['n', 'perfect', 'rounds']) { const x = Math.max(+q[f] || 0, +inc.quiz[f] || 0); if (Number.isFinite(x)) q[f] = Math.min(x, 1e7); }
+      cur.quiz = q;
+    }
+    for (const [k, v] of Object.entries(inc.mut && typeof inc.mut === 'object' ? inc.mut : {})) {
+      if (!/^\d{1,3}:\d{1,3}\|\d{1,3}:\d{1,3}$/.test(k) || !isDay(v)) continue;
+      cur.mut = cur.mut || {};
+      if (!cur.mut[k] || v > cur.mut[k]) cur.mut[k] = v;
+    }
     for (const [k, v] of Object.entries(inc.days || {})) {
       if (!isDay(k) || !v || typeof v !== 'object') continue;
       const m = cur.days[k] || {}, o = {};
@@ -2030,7 +2403,7 @@
     P.syncOthers = others;
     daysBy[dev] = mine;
     // Ayat en woorden: per ayah/woord wint de versie die het laatst is geoefend.
-    mergeProgress(P, { ayat: remote.ayat, words: remote.words, wordsDel: remote.wordsDel, ach: remote.ach });
+    mergeProgress(P, { ayat: remote.ayat, words: remote.words, wordsDel: remote.wordsDel, ach: remote.ach, quiz: remote.quiz, mut: remote.mut });
     SB.applying = true;
     store.set('hifz:progress', P);
     // Instellingen: plan en dagdoel (nieuwste wint) en wat de herkenning van je correcties leerde.
@@ -2041,7 +2414,7 @@
     saveSettings();
     SB.applying = false;
     return {
-      v: 1, ayat: P.ayat, words: P.words || {}, wordsDel: P.wordsDel || {}, ach: P.ach || {}, daysBy,
+      v: 1, ayat: P.ayat, words: P.words || {}, wordsDel: P.wordsDel || {}, ach: P.ach || {}, quiz: P.quiz || {}, mut: P.mut || {}, daysBy,
       settings: { plan: settings.plan || null, planAt: settings.planAt || 0, goal: settings.goal, goalAt: settings.goalAt || 0, fcAlias: settings.fcAlias || [], fcStrict: settings.fcStrict || [] }
     };
   }
@@ -2301,7 +2674,10 @@
     ['d30', '📅', '30 oefendagen', 'Op 30 verschillende dagen geoefend', x => x.days >= 30],
     ['t1', '⏱️', 'Eerste uur', '1 uur in de app geoefend', x => x.time >= 3600],
     ['t10', '⌛', '10 uur', '10 uur in de app geoefend', x => x.time >= 36000],
-    ['t50', '🕰️', '50 uur', '50 uur in de app geoefend', x => x.time >= 180000]
+    ['t50', '🕰️', '50 uur', '50 uur in de app geoefend', x => x.time >= 180000],
+    ['quiz1', '🎙️', 'Eerste toets', 'Een overhoring afgemaakt', x => x.quizRounds >= 1],
+    ['quiz25', '🧠', 'Scherp', '25 toetsvragen foutloos', x => x.quizPerfect >= 25],
+    ['mut5', '⚖️', 'Onderscheider', '5 paren gelijkende ayat geoefend', x => x.mut >= 5]
   ];
   function achStats(D, P) {
     const learned = D.st.filter(x => x !== 'new').length;
@@ -2312,7 +2688,8 @@
     for (const d of Object.values(P.days)) { recited += d.a || 0; if (d.a) days++; time += d.t || 0; }
     return {
       learned, total: D.total, surahDone, juzDone, recited, days, time: time + TIME.pending,
-      best: bestStreak(P.days), perfect: Object.values(P.ayat).filter(r => r.m).length, words: Object.keys(P.words || {}).length
+      best: bestStreak(P.days), perfect: Object.values(P.ayat).filter(r => r.m).length, words: Object.keys(P.words || {}).length,
+      quizRounds: (P.quiz || {}).rounds || 0, quizPerfect: (P.quiz || {}).perfect || 0, mut: Object.keys(P.mut || {}).length
     };
   }
   function checkAchievements(D, P) {
@@ -2409,6 +2786,12 @@
       : done >= g.g ? 'Dagdoel gehaald! ✓' : `Doel: ${g.nw} nieuw + ${g.due} herhalen`;
     $('#acc').textContent = t.w ? Math.round(100 * (1 - (t.e || 0) / t.w)) + '%' : '–';
     renderTime(P);
+    if ($('#quizSub')) {
+      const n = Object.values(P.ayat).filter(r => r.learned).length;
+      $('#quizSub').textContent = n >= 2 ? `5 vragen uit ${n} ayat die je kent` : 'Leer eerst een paar ayat';
+      const pairs = Q.ayat ? mutPairs().length : null;
+      $('#mutSub').textContent = pairs == null ? 'Ayat die op elkaar lijken uit elkaar houden' : pairs ? `${pairs} ${pairs === 1 ? 'paar' : 'paren'} in wat je kent` : 'Nog geen paren in wat je kent';
+    }
     if (S.list.length === 114) {
       const D = overviewData();
       renderQuran(D);
@@ -2485,6 +2868,8 @@
     stopListening();
     render();
     if (G) { guideStepFinished(); return; }
+    if (T) { quizStepFinished(false); return; }
+    if (MD) { mutStepFinished(false); return; }
     const words = S.words.length;
     const err = S.status.filter(s => s === 'err').length;
     const hints = S.status.filter(s => s === 'hint').length + S.ayahs.reduce((t, a) => t + a.peeks, 0);
@@ -3337,6 +3722,7 @@
   async function loadRange(n, from, to, keepGuide) {
     toRecite();
     if (!keepGuide && G) endGuide();
+    if (!keepGuide) stopDrills();
     stopListening(); stopAudio();
     const meta = S.list[n - 1];
     if (!meta) return;
@@ -3363,6 +3749,7 @@
   async function loadPages(from, to, keepGuide) {
     toRecite();
     if (!keepGuide && G) endGuide();
+    if (!keepGuide) stopDrills();
     stopListening(); stopAudio();
     from = clamp(from | 0 || 1, 1, 604);
     to = clamp(to | 0 || from, from, Math.min(604, from + 3)); // maximaal 4 pagina's tegelijk
@@ -3480,7 +3867,7 @@
     $('#micBtn').addEventListener('click', () => S.listening ? stopListening() : startListening());
     $('#playBtn').addEventListener('click', () => play.on ? stopAudio() : startAudio(S.finished ? 0 : currentAyah()));
     $('#hintBtn').addEventListener('click', hint);
-    $('#resetBtn').addEventListener('click', () => { stopAudio(); reset(); });
+    $('#resetBtn').addEventListener('click', () => { stopAudio(); if (T) { stopListening(); runQuizStep(); } else if (MD) { stopListening(); runMutStep(); } else reset(); });
 
     $('#mushaf').addEventListener('click', e => {
       const end = e.target.closest('.ayah-end');
@@ -3523,8 +3910,11 @@
         }
       } else markKnown(S.surah.n, S.from, S.to);
     });
-    $('#gSkip').addEventListener('click', guideNext);
-    $('#gStop').addEventListener('click', () => { stopListening(); stopAudio(); endGuide(); });
+    $('#gSkip').addEventListener('click', () => { if (T) quizStepFinished(true); else if (MD) mutStepFinished(true); else guideNext(); });
+    $('#gStop').addEventListener('click', () => { stopListening(); stopAudio(); if (T || MD) stopDrills(); else endGuide(); });
+    $('#quizBtn').addEventListener('click', () => startQuiz(0));
+    $('#quizSurahBtn').addEventListener('click', () => { if (S.surah) startQuiz(S.surah.n); });
+    $('#mutBtn').addEventListener('click', showMutList);
     $('#planEdit').addEventListener('click', openPlanDialog);
     $('#overviewBtn').addEventListener('click', openOverview);
     $('#overviewBtn2').addEventListener('click', openOverview);
@@ -3596,7 +3986,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, renderStats, dailyGoal, achStats, bestStreak, flushTime, time: TIME, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, renderStats, startQuiz, quizState: () => T, mutState: () => MD, pickQuiz, mutPairs, lcsMask, showMutList, showMutPair, startMutDrill, dailyGoal, achStats, bestStreak, flushTime, time: TIME, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).

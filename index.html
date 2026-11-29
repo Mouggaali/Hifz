@@ -55,6 +55,7 @@
       <button id="learnBtn" class="btn" type="button" title="Leer deze ayat met vaste stappen: luisteren, meelezen, hints, uit je hoofd">Stap voor stap leren</button>
       <button id="knownBtn" class="btn" type="button" title="Zet deze ayat in je herhaalschema zonder ze opnieuw te leren">Ken ik al</button>
     </div>
+    <button id="quizSurahBtn" class="btn wide quiz-surah" type="button" title="De app geeft het begin van een ayah uit deze surah die je kent; jij reciteert verder">🎙️ Overhoor mij uit deze surah</button>
 
     <div class="fld">
       <span>Tekst</span>
@@ -203,6 +204,13 @@
         <div><strong id="timeWeek">0 min</strong><span>deze week</span></div>
         <div><strong id="acc">–</strong><span>nauwkeurig vandaag</span></div>
         <div><strong id="bestStreak">0</strong><span>langste reeks</span></div>
+      </div>
+    </section>
+    <section class="dash-train" data-tab="dash">
+      <h3>Oefenen</h3>
+      <div class="train-grid">
+        <button type="button" class="train-btn" id="quizBtn"><span class="tb-i" aria-hidden="true">🎙️</span><span class="tb-t">Overhoor mij</span><span class="tb-s" id="quizSub">5 vragen uit wat je kent</span></button>
+        <button type="button" class="train-btn" id="mutBtn"><span class="tb-i" aria-hidden="true">≈</span><span class="tb-t">Gelijkende ayat</span><span class="tb-s" id="mutSub">Ayat die op elkaar lijken uit elkaar houden</span></button>
       </div>
     </section>
     <section class="plan" data-tab="dash">

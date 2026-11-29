@@ -357,12 +357,14 @@ dialog h2 { margin: 0 0 14px; font-size: 20px; }
   }
   body[data-tab="dash"] .layout { max-width: 1080px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   body[data-tab="dash"] .dash-hero, body[data-tab="dash"] .dash-quran, body[data-tab="dash"] .dash-ach { grid-column: 1 / -1; }
+  body[data-tab="dash"] .dash-train { grid-column: 1 / -1; }
   body[data-tab="dash"] .dash-hero { order: 1; }
-  body[data-tab="dash"] .plan { order: 2; }
-  body[data-tab="dash"] .review { order: 3; }
-  body[data-tab="dash"] .words-box { order: 4; }
-  body[data-tab="dash"] .dash-quran { order: 5; }
-  body[data-tab="dash"] .dash-ach { order: 6; }
+  body[data-tab="dash"] .dash-train { order: 2; }
+  body[data-tab="dash"] .plan { order: 3; }
+  body[data-tab="dash"] .review { order: 4; }
+  body[data-tab="dash"] .words-box { order: 5; }
+  body[data-tab="dash"] .dash-quran { order: 6; }
+  body[data-tab="dash"] .dash-ach { order: 7; }
   body[data-tab="dash"] .layout > .side > section { align-self: stretch; }
 }
 @media (max-width: 760px) {
@@ -576,3 +578,37 @@ dialog.ov-dlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 
   .kpis.kpis4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ach-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* Overhoren en gelijkende ayat */
+.w.prompt { color: var(--accent); background: var(--accent-soft); }
+.w.diff { text-decoration: underline dotted var(--hint); text-decoration-thickness: 2px; text-underline-offset: .35em; }
+.w.hid.diff { text-decoration: none; }
+.quiz-surah { margin: -4px 0 14px; font-size: 13px; }
+.train-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.train-btn {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 4px;
+  min-height: 112px; padding: 14px 10px; border-radius: 16px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--ink);
+  transition: border-color .15s, transform .15s;
+}
+.train-btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+.train-btn:first-child { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.train-btn:first-child .tb-s { color: var(--accent-ink); opacity: .85; }
+.tb-i { font-size: 26px; line-height: 1.1; font-weight: 700; }
+.tb-t { font-size: 15px; font-weight: 700; }
+.tb-s { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.mut-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 52vh; overflow: auto; }
+.mut-list button {
+  width: 100%; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 2px;
+  border: 1px solid var(--line); background: var(--surface-2); border-left: 4px solid var(--hint); border-radius: 12px; padding: 8px 11px;
+}
+.mut-list button:hover { border-color: var(--accent); }
+.mut-list button.done { border-left-color: var(--accent); }
+.ml-t { font-size: 14px; font-weight: 600; }
+.ml-s { font-size: 12px; color: var(--muted); }
+.mut-ayah { border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; margin: 8px 0; background: var(--surface-2); }
+.mut-h { font-size: 12px; font-weight: 700; color: var(--muted); }
+.mut-ar { font-family: "Amiri Quran", "Amiri", serif; font-size: 24px; line-height: 2.1; text-align: right; }
+.mut-ar .mut-diff { background: var(--hint-bg); color: var(--hint); border-radius: 6px; padding: 0 .1em; }
+.mut-tr { font-size: 13px; color: var(--muted); margin: 6px 0; }
+@media (max-width: 420px) { .train-btn { min-height: 100px; } .tb-s { font-size: 11px; } }
