@@ -1099,6 +1099,151 @@
     }
   }
 
+  /* ---------- Woordvenster: betekenis en wortel van een woord ---------- */
+  // Wortels en grondvormen: Quranic Arabic Corpus (data/morph.json, zie data/README.md).
+  // Betekenis per woord, uitspraak en audio: quran.com (Engels; Nederlands per woord bestaat niet).
+  const MORPH = { p: null, d: null, byRoot: null };
+  function loadMorph() {
+    if (!MORPH.p) {
+      MORPH.p = fetch('data/morph.json').then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(d => {
+        MORPH.d = d;
+        // per wortel: [grondvorm -> [plaatsen]]
+        const byRoot = new Map();
+        d.s.forEach((ayat, si) => ayat.forEach((ws, ai) => ws.forEach((c, wi) => {
+          const r = Math.floor(c / 4 / 8192);
+          if (!r) return;
+          const l = Math.floor(c / 4) % 8192;
+          let m = byRoot.get(r); if (!m) byRoot.set(r, m = new Map());
+          let a = m.get(l); if (!a) m.set(l, a = []);
+          a.push([si + 1, ai + 1, wi + 1]);
+        })));
+        MORPH.byRoot = byRoot;
+        return MORPH;
+      }).catch(e => { MORPH.p = null; throw e; });
+    }
+    return MORPH.p;
+  }
+  const POS_NL = { 1: 'zelfstandig naamwoord of bijvoeglijk naamwoord', 2: 'werkwoord', 3: 'partikel, voorzetsel of voornaamwoord' };
+  function morphOf(s, a, w) {
+    const c = MORPH.d && MORPH.d.s[s - 1] && MORPH.d.s[s - 1][a - 1] && MORPH.d.s[s - 1][a - 1][w - 1];
+    if (c == null) return null;
+    const pos = c % 4, l = Math.floor(c / 4) % 8192, r = Math.floor(c / 4 / 8192);
+    return { pos, r, l, root: r ? MORPH.d.roots[r - 1] : '', lemma: l ? MORPH.d.lemmas[l - 1] : '' };
+  }
+  // Woorden van een ayah bij quran.com (betekenis, uitspraak, audio), een tijdje in het geheugen.
+  const qcWords = new Map();
+  function loadQcWords(s, a) {
+    const k = s + ':' + a;
+    if (!qcWords.has(k)) {
+      qcWords.set(k, fetch(`${QC}/verses/by_key/${k}?words=true&word_fields=text_uthmani,location,audio_url`)
+        .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+        .then(d => d.verse.words.filter(w => w.char_type_name === 'word'))
+        .catch(e => { qcWords.delete(k); throw e; }));
+      if (qcWords.size > 60) qcWords.delete(qcWords.keys().next().value);
+    }
+    return qcWords.get(k);
+  }
+  // Welk woord (1, 2, …) bij quran.com/het corpus hoort bij woord i in de app?
+  function qcIndexOf(i, qw) {
+    const w = S.words[i], A = S.ayahs[w.ai];
+    const toks = S.words.slice(A.start, A.end).map(x => x.n);
+    const k = i - A.start;
+    if (qw && qw.length) {
+      for (const g of alignWords(toks, qw.map(x => norm(x.text_uthmani || x.text || '')))) {
+        if (g.u.includes(k) && g.s.length) return g.s[0] + 1;
+      }
+    }
+    return k + 1;
+  }
+  const spaced = r => [...r].join(' ');
+  let wordAudio = null;
+  async function openWordInfo(i) {
+    const w = S.words[i];
+    if (!w) return;
+    const A = S.ayahs[w.ai], s = A.sn, a = A.num;
+    const dlg = $('#wordDlg'), body = $('#wordBody');
+    body.innerHTML = '';
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    const head = el('div', 'wd-head');
+    head.appendChild(el('div', 'wd-ar', w.d));
+    const sub = el('div', 'wd-sub', `${surahEn(s)} ${s}:${a}`);
+    head.appendChild(sub);
+    body.appendChild(head);
+    const mean = el('div', 'wd-mean', 'Betekenis laden…');
+    body.appendChild(mean);
+    const info = el('div', 'wd-info');
+    body.appendChild(info);
+    const rootBox = el('div', 'wd-root');
+    body.appendChild(rootBox);
+    const trBox = el('div', 'wd-tr');
+    body.appendChild(trBox);
+    // knoppen: luisteren, goed/fout (bij een beoordeeld woord), sluiten
+    const act = $('#wordActions');
+    act.innerHTML = '';
+    const btn = (label, primary, fn) => { const b = el('button', 'btn' + (primary ? ' primary' : ''), label); b.type = 'button'; b.onclick = fn; act.appendChild(b); return b; };
+    const listen = btn('▶ Woord beluisteren', false, () => { if (wordAudio) { audio.pause(); new Audio(wordAudio).play().catch(() => toast('Audio kon niet starten.', 'warn')); } });
+    listen.disabled = true;
+    const st = S.status[i];
+    if (st === 'ok' || st === 'err') btn(st === 'err' ? 'Dit was goed' : 'Dit was fout', false, () => { dlg.close(); correctWord(i, st === 'err' ? 'ok' : 'err'); });
+    btn('Sluiten', true, () => dlg.close());
+    if (typeof dlg.showModal === 'function' && !dlg.open) dlg.showModal();
+
+    let qw = null;
+    try { qw = await loadQcWords(s, a); } catch { /* zonder internet: geen betekenis */ }
+    const wi = qcIndexOf(i, qw);
+    const q = qw && qw[wi - 1];
+    wordAudio = q && q.audio_url ? 'https://audio.qurancdn.com/' + q.audio_url : null;
+    listen.disabled = !wordAudio;
+    if (q) {
+      mean.textContent = '';
+      mean.appendChild(el('span', 'wd-tl', q.transliteration && q.transliteration.text ? q.transliteration.text : ''));
+      mean.appendChild(el('span', 'wd-en', q.translation && q.translation.text ? '“' + q.translation.text + '”' : ''));
+      mean.appendChild(el('span', 'wd-lang', 'Engels'));
+    } else mean.textContent = 'De betekenis kon niet geladen worden (geen internet?).';
+
+    try { await loadMorph(); } catch { rootBox.textContent = 'De wortelgegevens konden niet geladen worden.'; }
+    const m = MORPH.d ? morphOf(s, a, wi) : null;
+    if (m) {
+      const rows = [['Grondvorm', m.lemma || '—'], ['Woordsoort', POS_NL[m.pos] || '—']];
+      for (const [k, v] of rows) { const r = el('div', 'wd-row'); r.appendChild(el('span', 'wd-k', k)); r.appendChild(el('span', k === 'Grondvorm' ? 'wd-v ar' : 'wd-v', v)); info.appendChild(r); }
+      if (m.r) {
+        const fam = MORPH.byRoot.get(m.r);
+        const total = [...fam.values()].reduce((t, x) => t + x.length, 0);
+        const h = el('div', 'wd-root-h');
+        h.appendChild(el('span', 'wd-k', 'Wortel'));
+        h.appendChild(el('span', 'wd-rootl', spaced(m.root)));
+        rootBox.appendChild(h);
+        rootBox.appendChild(el('p', 'note', `Deze wortel komt ${total}× voor in de Koran, in ${fam.size} ${fam.size === 1 ? 'vorm' : 'vormen'}. Woorden met dezelfde wortel hebben een verwante betekenis:`));
+        const list = el('ul', 'wd-fam');
+        const forms = [...fam.entries()].sort((x, y) => y[1].length - x[1].length).slice(0, 10);
+        for (const [l, locs] of forms) {
+          const li = el('li', l === m.l ? 'cur' : '');
+          li.appendChild(el('span', 'wd-lem', MORPH.d.lemmas[l - 1] || '—'));
+          const en = el('span', 'wd-fen', '');
+          li.appendChild(en);
+          li.appendChild(el('span', 'wd-cnt', locs.length + '×'));
+          const ex = locs.find(x => !(x[0] === s && x[1] === a)) || locs[0];
+          const go = el('button', 'link', `${ex[0]}:${ex[1]}`);
+          go.type = 'button';
+          go.title = 'Open deze ayah';
+          go.onclick = () => { dlg.close(); loadRange(ex[0], ex[1], ex[1]); };
+          li.appendChild(go);
+          list.appendChild(li);
+          // Engelse betekenis van deze vorm (uit een voorbeeld-ayah)
+          loadQcWords(ex[0], ex[1]).then(ws => { const x = ws[ex[2] - 1]; if (x && x.translation) en.textContent = x.translation.text; }).catch(() => {});
+        }
+        rootBox.appendChild(list);
+        if (fam.size > forms.length) rootBox.appendChild(el('p', 'note', `en nog ${fam.size - forms.length} andere vormen.`));
+      } else rootBox.appendChild(el('p', 'note', 'Dit woord heeft geen wortel (bijvoorbeeld een voorzetsel, voornaamwoord of eigennaam).'));
+    }
+    // Nederlandse vertaling van de hele ayah
+    const ed = trOn() ? settings.tr : 'nl.siregar';
+    try {
+      const t = (await loadTranslation(s, ed))[a - 1];
+      if (t) { trBox.appendChild(el('span', 'wd-k', `Ayah ${a} (Nederlands, ${TR_EDS[ed]})`)); trBox.appendChild(el('p', '', t)); }
+    } catch { /* zonder vertaling */ }
+  }
+
   /* ---------- Overzicht van je voortgang ---------- */
   // Sterkte per ayah: zwak (recente fout of lage groeifactor), sterk (lange pauze, geen fout), bezig.
   function strength(r) {
@@ -2425,10 +2570,12 @@
         setTimeout(() => { w.peek = false; render(); }, 1500);
         return;
       }
-      // Al beoordeeld woord: omzetten (goed <-> fout)
       const wEl = e.target.closest('.w');
       if (wEl) {
         const i = +wEl.dataset.i, st = S.status[i];
+        // Niet aan het reciteren: woordvenster (betekenis, wortel; daar ook goed/fout omzetten).
+        if (!S.listening) { openWordInfo(i); return; }
+        // Tijdens het reciteren: al beoordeeld woord omzetten (goed <-> fout)
         if (st === 'ok' || st === 'err') correctWord(i, st === 'err' ? 'ok' : 'err');
       }
     });
@@ -2513,7 +2660,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadTranslation, setTranslation, showSimilarDialog, similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, loadTranslation, setTranslation, showSimilarDialog, similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).
