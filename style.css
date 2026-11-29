@@ -71,9 +71,12 @@ button, input, select { font: inherit; color: inherit; }
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
   padding: 18px; box-shadow: var(--shadow);
 }
-.side { position: sticky; top: 14px; }
+.side { min-width: 0; }
 .panel h2 { font-size: 15px; margin: 0 0 12px; }
-.panel h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 20px 0 8px; }
+.panel h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
+.side > h3 { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 18px; }
+.side > section + section { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 18px; }
+.side > section { break-inside: avoid; }
 
 .fld { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
 .fld > span { font-size: 12px; color: var(--muted); font-weight: 500; }
@@ -95,7 +98,7 @@ button, input, select { font: inherit; color: inherit; }
 .btn.wide { width: 100%; margin-bottom: 14px; }
 
 .seg { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 3px; }
-.seg button { border: 0; background: none; padding: 6px 4px; border-radius: 8px; font-size: 12px; cursor: pointer; color: var(--muted); }
+.seg button { border: 0; background: none; padding: 6px 4px; border-radius: 8px; font-size: 12px; line-height: 1.25; cursor: pointer; color: var(--muted); min-height: 34px; display: flex; align-items: center; justify-content: center; text-align: center; }
 .seg button[aria-checked="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow); }
 
 /* mushaf */
@@ -103,10 +106,12 @@ button, input, select { font: inherit; color: inherit; }
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
   box-shadow: var(--shadow); padding: 22px 28px 18px; min-height: 60vh;
 }
-.mushaf-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.mushaf-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
+.head-title { display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .surah-ar { font-family: "Amiri Quran", "Amiri", serif; font-size: 30px; line-height: 1.6; color: var(--accent); }
+.surah-ar:empty { display: none; }
 .surah-meta { color: var(--muted); font-size: 13px; }
-.legend { list-style: none; margin: 0; padding: 0; display: flex; gap: 14px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+.legend { list-style: none; margin: 0; padding: 0; display: flex; justify-content: center; gap: 6px 16px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
 .legend li { display: flex; align-items: center; gap: 6px; }
 .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
 .dot.ok { background: var(--accent); }
@@ -164,6 +169,7 @@ button, input, select { font: inherit; color: inherit; }
 .kpis div { background: var(--surface-2); border-radius: 12px; padding: 10px; text-align: center; }
 .kpis strong { display: block; font-size: 22px; }
 .kpis span { font-size: 11px; color: var(--muted); }
+.goal-fld { margin: 14px 0 0; }
 .surah-prog .lbl { display: flex; justify-content: space-between; font-size: 13px; font-weight: 500; }
 .bar { height: 8px; background: var(--surface-2); border-radius: 99px; overflow: hidden; margin-top: 6px; }
 .bar i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 99px; transition: width .5s; }
@@ -231,7 +237,7 @@ dialog h2 { margin: 0 0 14px; font-size: 20px; }
 
 /* knoppen onder Laden */
 .btns { margin: -6px 0 14px; }
-.btns .btn { font-size: 12px; padding: 8px 6px; line-height: 1.25; }
+.btns .btn { font-size: 12px; padding: 8px 6px; line-height: 1.25; min-height: 42px; display: flex; align-items: center; justify-content: center; text-align: center; }
 .btn.sm { font-size: 12px; padding: 5px 10px; }
 .link { border: 0; background: none; color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; padding: 0; }
 .link:hover { text-decoration: underline; }
@@ -276,7 +282,7 @@ dialog h2 { margin: 0 0 14px; font-size: 20px; }
 /* oefenen per mushaf-pagina */
 .seg.seg2 { grid-template-columns: 1fr 1fr; }
 .two[hidden], .page-nav[hidden] { display: none; }
-.page-nav { display: flex; gap: 6px; margin-top: 8px; }
+.page-nav { display: flex; justify-content: center; gap: 8px; margin-top: 6px; }
 .mushaf.page-view { text-align: initial; text-align-last: auto; line-height: 2.05; font-size: 28px; padding: 10px 0 4px; word-spacing: 0; }
 .mpage {
   width: 100%; max-width: 700px; min-width: 0; overflow: hidden; box-sizing: border-box;
@@ -300,14 +306,14 @@ dialog h2 { margin: 0 0 14px; font-size: 20px; }
 /* responsief */
 @media (max-width: 1100px) {
   .layout { grid-template-columns: 250px minmax(0, 1fr); }
-  .layout > .side:last-child { grid-column: 1 / -1; position: static; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
-  .layout > .side:last-child h2, .layout > .side:last-child h3 { grid-column: 1 / -1; margin-bottom: 0; }
+  .layout > .side:last-child { grid-column: 1 / -1; columns: 2 260px; column-gap: 36px; column-rule: 1px solid var(--line); }
+  .layout > .side:last-child > section { margin: 0 0 18px; padding: 0; border: 0; }
 }
 @media (max-width: 760px) {
   .top { padding: 14px 16px 0; }
   .layout { grid-template-columns: minmax(0, 1fr); padding: 12px 16px; }
-  .side { position: static; }
   .mushaf-wrap { order: -1; padding: 16px; }
+  .layout > .side:last-child > section + section { border-top: 1px solid var(--line); padding-top: 16px; }
   .mushaf { font-size: 27px; line-height: 2.2; }
   .mushaf-wrap:has(.page-view) { padding: 10px 6px; }
   .mpage { padding: 10px 8px 6px; }
@@ -320,7 +326,7 @@ dialog h2 { margin: 0 0 14px; font-size: 20px; }
 /* correctie van woorden */
 .w.ok, .w.err { cursor: pointer; }
 .w.ok:hover, .w.err:hover { outline: 1px dashed var(--muted); outline-offset: 1px; }
-.legend-tip { width: 100%; margin: 4px 0 0; }
+.legend-tip { width: 100%; max-width: 520px; margin: 0 auto; text-align: center; }
 .toast.has-action { pointer-events: auto; display: flex; align-items: center; gap: 12px; }
 .toast-btn { border: 0; background: none; color: var(--accent); font-weight: 600; cursor: pointer; padding: 2px 4px; }
 
@@ -445,9 +451,11 @@ dialog.ov-dlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 
 .w.hid .tj, .w.err .tj, .w.hint .tj { color: inherit; }
 .tj-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 2px 0 6px; }
 .tj-legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-.tj-legend li { display: grid; grid-template-columns: minmax(90px, auto) 1fr; gap: 12px; align-items: center; font-size: 13px; }
+.tj-legend li { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: center; font-size: 13px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.tj-legend li:last-child { border-bottom: 0; }
+.tj-legend li > div { display: flex; flex-direction: column; gap: 1px; color: var(--muted); }
 .tj-legend .tj-ex { font-family: "Amiri", serif; font-size: 24px; text-align: center; direction: rtl; }
-.tj-legend b { font-weight: 700; }
+.tj-legend b { font-weight: 700; font-size: 14px; }
 .learn-list { list-style: none; margin: 4px 0 12px; padding: 0; display: grid; gap: 4px; }
 .learn-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-family: "Amiri", serif; font-size: 20px; padding: 2px 8px; border-radius: 8px; background: var(--surface-2); }
 .learn-list li.empty { font-family: inherit; font-size: 13px; color: var(--muted); background: none; }

@@ -101,8 +101,8 @@
     <h3>Herkenning</h3>
     <label class="fld"><span>Herkenning door</span>
       <select id="engine">
-        <option value="fc">FastConformer-model (aanbevolen, op je apparaat)</option>
-        <option value="tarteel">Tarteel-model (ouder model, op je apparaat)</option>
+        <option value="fc">FastConformer (aanbevolen)</option>
+        <option value="tarteel">Tarteel (ouder model)</option>
         <option value="google">Google (via internet)</option>
       </select>
     </label>
@@ -134,7 +134,7 @@
       <div class="bar"><i id="gBar"></i></div>
     </div>
     <div class="mushaf-head">
-      <div>
+      <div class="head-title">
         <div class="surah-ar" id="surahAr" lang="ar" dir="rtl"></div>
         <div class="surah-meta" id="surahMeta"></div>
         <div class="page-nav" id="pageNav" hidden>
@@ -170,6 +170,7 @@
       <p class="note" id="wordsSum"></p>
       <button type="button" class="btn sm" id="wordsPractice">Oefenen</button>
     </section>
+    <section class="prog">
     <h3>Voortgang</h3>
     <div class="goal">
       <svg viewBox="0 0 120 120" class="ring" aria-hidden="true">
@@ -187,9 +188,12 @@
       <div class="bar"><i id="spBar"></i></div>
       <p class="note">Ayat die je foutloos hebt opgezegd met verborgen tekst.</p>
     </div>
+    <label class="fld goal-fld"><span>Dagdoel (ayat)</span><input type="number" id="goal" min="1" max="1000" value="10"></label>
+    </section>
+    <section class="review">
     <h3>Om te herhalen</h3>
     <ul id="weak" class="weak"></ul>
-    <label class="fld"><span>Dagdoel (ayat)</span><input type="number" id="goal" min="1" max="1000" value="10"></label>
+    </section>
     <section class="backup">
       <h3>Back-up</h3>
       <p class="note" id="bkInfo"></p>
