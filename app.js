@@ -1188,6 +1188,7 @@
   }
   // Ayat laden in de ayat-weergave; mag over meerdere surahs gaan.
   async function loadKeys(keys, keepGuide) {
+    toRecite();
     const sn = keys[0][0];
     if (keys.every(k => k[0] === sn)) return loadRange(sn, keys[0][1], keys[keys.length - 1][1], keepGuide);
     if (!keepGuide && G) endGuide();
@@ -2164,7 +2165,7 @@
     });
     if (window.addEventListener) window.addEventListener('online', () => scheduleSync(500));
     // Alleen de bibliotheek laden als je eerder hebt ingelogd (of terugkomt van de bevestigingsmail).
-    let hasSession = /access_token|code=/.test(location.hash + location.search);
+    let hasSession = typeof location !== 'undefined' && /access_token|code=/.test(location.hash + location.search);
     try { for (let i = 0; i < localStorage.length; i++) if (/^sb-.*-auth-token$/.test(localStorage.key(i) || '')) hasSession = true; } catch { /* geen opslag */ }
     if (hasSession) {
       try {
@@ -3127,6 +3128,7 @@
 
   // keepGuide: aangeroepen door de leermodus zelf; anders stopt de leermodus
   async function loadRange(n, from, to, keepGuide) {
+    toRecite();
     if (!keepGuide && G) endGuide();
     stopListening(); stopAudio();
     const meta = S.list[n - 1];
@@ -3152,6 +3154,7 @@
 
   // Oefenen per mushaf-pagina (Madani, 604 pagina's). Een pagina kan meerdere surahs bevatten.
   async function loadPages(from, to, keepGuide) {
+    toRecite();
     if (!keepGuide && G) endGuide();
     stopListening(); stopAudio();
     from = clamp(from | 0 || 1, 1, 604);
@@ -3189,6 +3192,21 @@
     renderStats();
   }
 
+  // Tabbladen (telefoon en tablet): Reciteer, Kiezen, Vandaag, Voortgang, Instellingen.
+  const TABS = ['reciteer', 'kies', 'vandaag', 'voortgang', 'instel'];
+  let stayOnTab = false; // keuzes in het tabblad Kiezen laden de tekst zonder van tabblad te wisselen
+  function showTab(t) {
+    if (!TABS.includes(t)) t = 'reciteer';
+    const body = document.body;
+    if (!body || !body.dataset) return;
+    const changed = body.dataset.tab !== t;
+    body.dataset.tab = t;
+    document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
+    if (changed && window.scrollTo) window.scrollTo(0, 0);
+    if (t === 'reciteer' && S.view === 'page') requestAnimationFrame(fitPage);
+  }
+  function toRecite() { if (stayOnTab) stayOnTab = false; else showTab('reciteer'); }
+
   function updateUnitUi() {
     const page = S.view === 'page';
     document.querySelectorAll('#unitSeg button').forEach(b => b.setAttribute('aria-checked', b.dataset.u === (page ? 'page' : 'ayah')));
@@ -3201,14 +3219,15 @@
     $('#surahSel').addEventListener('change', async e => {
       const meta = S.list[e.target.value - 1];
       if (S.view === 'page') { // naar de pagina waar de surah begint
-        try { const ayat = await loadSurahText(meta.n); loadPages(ayat[0].pg, ayat[0].pg); } catch { /* foutmelding via loadPages */ }
-      } else loadRange(meta.n, 1, Math.min(meta.count, 7));
+        try { const ayat = await loadSurahText(meta.n); stayOnTab = true; loadPages(ayat[0].pg, ayat[0].pg); } catch { /* foutmelding via loadPages */ }
+      } else { stayOnTab = true; loadRange(meta.n, 1, Math.min(meta.count, 7)); }
     });
     $('#loadBtn').addEventListener('click', () => S.view === 'page'
       ? loadPages(+$('#fromPage').value, +$('#toPage').value)
       : loadRange(+$('#surahSel').value, +$('#fromAyah').value, +$('#toAyah').value));
     for (const id of ['#fromAyah', '#toAyah', '#fromPage', '#toPage']) $(id).addEventListener('keydown', e => { if (e.key === 'Enter') $('#loadBtn').click(); });
     document.querySelectorAll('#unitSeg button').forEach(b => b.addEventListener('click', async () => {
+      stayOnTab = true;
       if (b.dataset.u === 'page' && S.view !== 'page') {
         // naar de pagina van de ayah waar je nu bent
         const a = S.items && (S.items[(S.words[S.p] || {}).ai] || S.items[0]);
@@ -3217,7 +3236,7 @@
         const a = S.items[0];
         const last = S.items.filter(x => x.sn === a.sn).slice(-1)[0];
         loadRange(a.sn, a.num, last.num);
-      }
+      } else stayOnTab = false;
     }));
     $('#prevPage').addEventListener('click', () => { if (S.pageFrom > 1) { const n = S.pageTo - S.pageFrom + 1; const f = Math.max(1, S.pageFrom - n); loadPages(f, f + n - 1); } });
     $('#nextPage').addEventListener('click', () => { if (S.pageTo < 604) { const n = S.pageTo - S.pageFrom + 1; loadPages(S.pageTo + 1, Math.min(604, S.pageTo + n)); } });
@@ -3298,6 +3317,8 @@
     $('#gStop').addEventListener('click', () => { stopListening(); stopAudio(); endGuide(); });
     $('#planEdit').addEventListener('click', openPlanDialog);
     $('#overviewBtn').addEventListener('click', openOverview);
+    $('#overviewBtn2').addEventListener('click', openOverview);
+    document.querySelectorAll('#tabbar button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
     document.querySelectorAll('#ovTabs button').forEach(b => b.addEventListener('click', () => { ovTab = b.dataset.t; renderOverview(); }));
     $('#ovClose').addEventListener('click', () => $('#overview').close());
     $('#wordsPractice').addEventListener('click', practiceWords);
@@ -3364,7 +3385,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).

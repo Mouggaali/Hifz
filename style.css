@@ -54,11 +54,7 @@ button, input, select { font: inherit; color: inherit; }
 /* header */
 .top { padding: 18px 24px 6px; max-width: 1440px; margin: 0 auto; }
 .brand { display: flex; align-items: center; gap: 12px; }
-.logo {
-  font-family: "Amiri Quran", "Amiri", serif; font-size: 26px; line-height: 1;
-  width: 48px; height: 48px; display: grid; place-items: center; padding-top: 6px;
-  background: var(--accent); color: var(--accent-ink); border-radius: 14px;
-}
+.logo { width: 48px; height: 48px; display: block; border-radius: 13px; box-shadow: 0 2px 8px rgba(10, 77, 62, .25); flex: none; }
 .brand h1 { margin: 0; font-size: 19px; letter-spacing: -.01em; }
 .brand p { margin: 0; color: var(--muted); font-size: 13px; }
 
@@ -74,7 +70,6 @@ button, input, select { font: inherit; color: inherit; }
 .side { min-width: 0; }
 .panel h2 { font-size: 15px; margin: 0 0 12px; }
 .panel h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
-.side > h3 { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 18px; }
 .side > section + section { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 18px; }
 .side > section { break-inside: avoid; }
 
@@ -310,20 +305,65 @@ dialog h2 { margin: 0 0 14px; font-size: 20px; }
 .mpage .ayah-end { margin: 0 .1em; }
 
 /* responsief */
+.tabbar { display: none; }
+.ov-btn { display: none; }
+/* Telefoon en tablet: één kolom met tabbladen en een navigatiebalk onderaan */
 @media (max-width: 1100px) {
-  .layout { grid-template-columns: 250px minmax(0, 1fr); }
-  .layout > .side:last-child { grid-column: 1 / -1; columns: 2 260px; column-gap: 36px; column-rule: 1px solid var(--line); }
-  .layout > .side:last-child > section { margin: 0 0 18px; padding: 0; border: 0; }
+  body { padding-bottom: calc(176px + env(safe-area-inset-bottom)); }
+  body:not([data-tab="reciteer"]) { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+  .top { max-width: 720px; padding: 16px 16px 0; padding-top: calc(16px + env(safe-area-inset-top)); }
+  .brand { justify-content: center; }
+  .layout { grid-template-columns: minmax(0, 1fr); max-width: 720px; padding: 12px 16px; gap: 14px; }
+  .layout > .side { display: contents; }
+  .layout > .side > section, .layout > .mushaf-wrap { display: none; }
+  body[data-tab="reciteer"] .layout > .mushaf-wrap,
+  body[data-tab="kies"] .side > [data-tab="kies"],
+  body[data-tab="vandaag"] .side > [data-tab="vandaag"],
+  body[data-tab="voortgang"] .side > [data-tab="voortgang"],
+  body[data-tab="instel"] .side > [data-tab="instel"]:not([hidden]) { display: block; }
+  .layout > .side > section {
+    margin: 0; padding: 18px; background: var(--surface); border: 1px solid var(--line);
+    border-radius: var(--radius); box-shadow: var(--shadow);
+  }
+  .side > section > h3:first-child, .side > section .plan-h h3 {
+    font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--ink); margin: 0 0 12px;
+  }
+  .side > section h2 { font-size: 16px; }
+  .side > section .plan-h { align-items: center; margin-bottom: 4px; }
+  #wordsPractice { width: 100%; padding: 9px 14px; font-size: 13px; }
+  .side > section .plan-h h2, .side > section .plan-h h3 { margin: 0; }
+  .ov-btn { display: block; margin: 14px 0 0; }
+  .prog .goal { margin-top: 4px; }
+  .tabbar {
+    display: grid; grid-template-columns: repeat(5, minmax(0, 128px)); justify-content: center; position: fixed; left: 0; right: 0; bottom: 0; z-index: 15;
+    background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -6px 24px rgba(0, 0, 0, .07);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+  }
+  .tabbar button {
+    border: 0; background: none; cursor: pointer; min-width: 0; padding: 2px 0 4px; color: var(--muted);
+    display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; font-weight: 500;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .tabbar svg { width: 22px; height: 22px; fill: currentColor; padding: 4px 16px; box-sizing: content-box; border-radius: 999px; transition: background .2s; }
+  .tabbar span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tabbar button[aria-selected="true"] { color: var(--accent); font-weight: 700; }
+  .tabbar button[aria-selected="true"] svg { background: var(--accent-soft); }
+  .dock { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  body:not([data-tab="reciteer"]) .dock { display: none; }
 }
 @media (max-width: 760px) {
-  .top { padding: 14px 16px 0; }
-  .layout { grid-template-columns: minmax(0, 1fr); padding: 12px 16px; }
-  .mushaf-wrap { order: -1; padding: 16px; }
-  .layout > .side:last-child > section + section { border-top: 1px solid var(--line); padding-top: 16px; }
+  .top { padding-left: 16px; padding-right: 16px; }
+  .brand h1 { font-size: 18px; }
+  .brand p { font-size: 12px; }
+  .logo { width: 42px; height: 42px; border-radius: 11px; }
+  .mushaf-wrap { padding: 16px; }
   .mushaf { font-size: 27px; line-height: 2.2; }
   .mushaf-wrap:has(.page-view) { padding: 10px 6px; }
   .mpage { padding: 10px 8px 6px; }
-  .dock { width: calc(100vw - 24px); justify-content: space-around; bottom: 10px; gap: 4px; }
+  .dock { width: calc(100vw - 24px); max-width: 420px; justify-content: space-around; gap: 4px; padding: 8px 12px 22px; border-radius: 22px; }
+  .mic { width: 60px; height: 60px; }
+  .mic svg { width: 28px; height: 28px; }
+  .mic-lbl { bottom: 5px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
