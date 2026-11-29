@@ -124,6 +124,17 @@
     <p class="note" id="srNote"></p>
     <p class="note" id="learnInfo" hidden><span id="learnSum"></span> <button type="button" class="link" id="learnShow">Bekijken</button></p>
     </section>
+
+    <section data-tab="instel">
+    <h3>Dagdoel</h3>
+    <label class="fld"><span>Hoe bepaal je je dagdoel?</span>
+      <select id="goalMode">
+        <option value="auto">Automatisch: nieuwe ayat + wat je moet herhalen</option>
+        <option value="vast">Vast aantal ayat per dag</option>
+      </select>
+    </label>
+    <label class="fld" id="goalFld"><span>Aantal ayat per dag</span><input type="number" id="goal" min="1" max="1000" value="10"></label>
+    </section>
   </aside>
 
   <!-- Mushaf -->
@@ -161,8 +172,40 @@
   </section>
 
   <!-- Voortgang -->
-  <aside class="panel side" aria-label="Voortgang">
-    <section class="plan" data-tab="vandaag">
+  <aside class="panel side" aria-label="Dashboard">
+    <section class="dash-hero" data-tab="dash">
+      <div class="hero-grid">
+        <div class="streak-box" id="streakBox">
+          <svg class="flame" viewBox="0 0 64 80" aria-hidden="true">
+            <defs>
+              <linearGradient id="flameOut" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ff4d1a"/><stop offset=".55" stop-color="#ff8c1a"/><stop offset="1" stop-color="#ffc83d"/></linearGradient>
+              <linearGradient id="flameIn" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ffb02e"/><stop offset="1" stop-color="#fff1a8"/></linearGradient>
+            </defs>
+            <path class="flame-out" d="M32 3c3 14 20 22 20 44a20 20 0 0 1-40 0c0-10 5-17 10-21-1 8 2 13 7 14-3-12 0-26 3-37z"/>
+            <path class="flame-in" d="M32 38c3 7 10 11 10 20a10 10 0 0 1-20 0c0-6 3-10 6-12 0 4 2 7 4 7-1-5-1-10 0-15z"/>
+          </svg>
+          <div class="streak-num"><strong id="streak">0</strong><span id="streakLbl">dagen op rij</span></div>
+          <p class="streak-note" id="streakNote"></p>
+        </div>
+        <div class="goal-box">
+          <div class="goal">
+            <svg viewBox="0 0 120 120" class="ring" aria-hidden="true">
+              <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
+              <circle class="ring-fg" id="ringFg" cx="60" cy="60" r="52"></circle>
+            </svg>
+            <div class="ring-label"><strong id="goalNum">0</strong><span id="goalOf">van 10 ayat</span></div>
+          </div>
+          <p class="goal-note" id="goalNote"></p>
+        </div>
+      </div>
+      <div class="kpis kpis4">
+        <div><strong id="timeToday">0 min</strong><span>vandaag in de app</span></div>
+        <div><strong id="timeWeek">0 min</strong><span>deze week</span></div>
+        <div><strong id="acc">–</strong><span>nauwkeurig vandaag</span></div>
+        <div><strong id="bestStreak">0</strong><span>langste reeks</span></div>
+      </div>
+    </section>
+    <section class="plan" data-tab="dash">
       <div class="plan-h"><h2>Vandaag</h2><span class="plan-links"><button type="button" class="link" id="overviewBtn">Overzicht</button><button type="button" class="link" id="planEdit">Plan aanpassen</button></span></div>
       <h4>Nieuw leren</h4>
       <div id="planNew"></div>
@@ -172,35 +215,30 @@
       <ul id="planManzil" class="plan-list"></ul>
       <p class="note" id="planTotal"></p>
     </section>
-    <section class="words-box" data-tab="vandaag">
+    <section class="dash-quran" data-tab="dash">
+      <div class="plan-h"><h3>Koran</h3><button type="button" class="link" id="overviewBtn2">Kalender en details</button></div>
+      <div class="q-total">
+        <div class="q-num"><strong id="qPct">0%</strong><span id="qSub"></span></div>
+        <div class="ov-bar q-bar" id="qBar"></div>
+      </div>
+      <div class="ov-legend"><span><i class="ov-strong"></i>sterk</span><span><i class="ov-busy"></i>geleerd</span><span><i class="ov-weak"></i>zwak</span></div>
+      <h4>Per juz</h4>
+      <div class="juz-grid" id="juzGrid"></div>
+      <h4>Per surah</h4>
+      <div class="sur-grid" id="surGrid"></div>
+    </section>
+    <section class="review" data-tab="dash">
+      <h3>Om te herhalen</h3>
+      <ul id="weak" class="weak"></ul>
+    </section>
+    <section class="words-box" data-tab="dash">
       <div class="plan-h"><h3>Mijn woorden</h3><button type="button" class="link" id="wordsListBtn">Lijst</button></div>
       <p class="note" id="wordsSum"></p>
       <button type="button" class="btn sm" id="wordsPractice">Oefenen</button>
     </section>
-    <section class="prog" data-tab="voortgang">
-    <h3>Voortgang</h3>
-    <div class="goal">
-      <svg viewBox="0 0 120 120" class="ring" aria-hidden="true">
-        <circle class="ring-bg" cx="60" cy="60" r="52"></circle>
-        <circle class="ring-fg" id="ringFg" cx="60" cy="60" r="52"></circle>
-      </svg>
-      <div class="ring-label"><strong id="goalNum">0</strong><span id="goalOf">van 10 ayat</span></div>
-    </div>
-    <div class="kpis">
-      <div><strong id="streak">0</strong><span>dagen op rij</span></div>
-      <div><strong id="acc">–</strong><span>nauwkeurig vandaag</span></div>
-    </div>
-    <div class="surah-prog">
-      <div class="lbl"><span id="spName">Surah</span><span id="spVal">0/0</span></div>
-      <div class="bar"><i id="spBar"></i></div>
-      <p class="note">Ayat die je foutloos hebt opgezegd met verborgen tekst.</p>
-    </div>
-    <label class="fld goal-fld"><span>Dagdoel (ayat)</span><input type="number" id="goal" min="1" max="1000" value="10"></label>
-    <button type="button" class="btn wide ov-btn" id="overviewBtn2">Volledig overzicht (kalender, juz, surah)</button>
-    </section>
-    <section class="review" data-tab="voortgang">
-    <h3>Om te herhalen</h3>
-    <ul id="weak" class="weak"></ul>
+    <section class="dash-ach" data-tab="dash">
+      <div class="plan-h"><h3>Prestaties</h3><span class="ach-count" id="achCount"></span></div>
+      <div class="ach-grid" id="achGrid"></div>
     </section>
     <section class="sync" id="syncBox" data-tab="instel" hidden>
       <h3>Synchroniseren</h3>
@@ -257,8 +295,7 @@
 <nav class="tabbar" id="tabbar" aria-label="Menu">
   <button type="button" data-tab="reciteer" aria-selected="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/></svg><span>Reciteer</span></button>
   <button type="button" data-tab="kies" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z"/></svg><span>Kiezen</span></button>
-  <button type="button" data-tab="vandaag" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.11 0-1.99.9-1.99 2L3 19a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V8h14v11zM7 10h5v5H7z"/></svg><span>Vandaag</span></button>
-  <button type="button" data-tab="voortgang" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z"/></svg><span>Voortgang</span></button>
+  <button type="button" data-tab="dash" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"/></svg><span>Dashboard</span></button>
   <button type="button" data-tab="instel" aria-selected="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg><span>Instellingen</span></button>
 </nav>
 

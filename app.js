@@ -1931,10 +1931,15 @@
     for (const [k, t] of Object.entries(cur.wordsDel || {})) {
       if (cur.words && cur.words[k] && (cur.words[k].at || 0) <= t) delete cur.words[k];
     }
+    for (const [k, v] of Object.entries(inc.ach && typeof inc.ach === 'object' ? inc.ach : {})) {
+      if (!ACH.some(a => a[0] === k) || !isDay(v)) continue;
+      cur.ach = cur.ach || {};
+      if (!cur.ach[k] || v < cur.ach[k]) cur.ach[k] = v;
+    }
     for (const [k, v] of Object.entries(inc.days || {})) {
       if (!isDay(k) || !v || typeof v !== 'object') continue;
       const m = cur.days[k] || {}, o = {};
-      for (const f of ['a', 'w', 'e', 'n']) { const x = Math.max(+m[f] || 0, +v[f] || 0); if (x) o[f] = x; }
+      for (const f of ['a', 'w', 'e', 'n', 'np', 't']) { const x = Math.max(+m[f] || 0, +v[f] || 0); if (x) o[f] = x; }
       cur.days[k] = o;
     }
     return ayat;
@@ -1980,7 +1985,7 @@
     if (!/^[a-z0-9]{8,20}$/.test(d)) { d = Math.random().toString(36).slice(2, 12) + Date.now().toString(36).slice(-4); store.set('hifz:dev', d); }
     return d;
   }
-  const DAY_F = ['a', 'w', 'e', 'n'];
+  const DAY_F = ['a', 'w', 'e', 'n', 'np', 't'];
   function cleanDays(days) {
     const o = {};
     for (const [k, v] of Object.entries(days && typeof days === 'object' ? days : {})) {
@@ -2025,7 +2030,7 @@
     P.syncOthers = others;
     daysBy[dev] = mine;
     // Ayat en woorden: per ayah/woord wint de versie die het laatst is geoefend.
-    mergeProgress(P, { ayat: remote.ayat, words: remote.words, wordsDel: remote.wordsDel });
+    mergeProgress(P, { ayat: remote.ayat, words: remote.words, wordsDel: remote.wordsDel, ach: remote.ach });
     SB.applying = true;
     store.set('hifz:progress', P);
     // Instellingen: plan en dagdoel (nieuwste wint) en wat de herkenning van je correcties leerde.
@@ -2036,7 +2041,7 @@
     saveSettings();
     SB.applying = false;
     return {
-      v: 1, ayat: P.ayat, words: P.words || {}, wordsDel: P.wordsDel || {}, daysBy,
+      v: 1, ayat: P.ayat, words: P.words || {}, wordsDel: P.wordsDel || {}, ach: P.ach || {}, daysBy,
       settings: { plan: settings.plan || null, planAt: settings.planAt || 0, goal: settings.goal, goalAt: settings.goalAt || 0, fcAlias: settings.fcAlias || [], fcStrict: settings.fcStrict || [] }
     };
   }
@@ -2121,7 +2126,7 @@
     clearTimeout(SB.timer);
     SB.timer = setTimeout(() => syncNow(true), ms);
   }
-  store.onSet = k => { if (!SB.applying && (k === 'hifz:progress' || k === 'hifz:settings')) scheduleSync(); };
+  store.onSet = k => { if (!SB.applying && !store.quiet && (k === 'hifz:progress' || k === 'hifz:settings')) scheduleSync(); };
   async function signIn(create) {
     const email = $('#syncEmail').value.trim(), pass = $('#syncPass').value;
     if (!/^\S+@\S+\.\S+$/.test(email)) { syncMsg('Vul een geldig e-mailadres in.', 'warn'); return; }
@@ -2197,23 +2202,225 @@
     }
   }
 
+  /* ---------- Dashboard: streak, dagdoel, tijd, Koranvoortgang en prestaties ---------- */
+  const fmtMin = sec => {
+    const m = Math.round((sec || 0) / 60);
+    return m < 60 ? `${m} min` : `${Math.floor(m / 60)} u ${String(m % 60).padStart(2, '0')}`;
+  };
+  function bestStreak(days) {
+    let best = 0, run = 0, prev = null;
+    for (const k of Object.keys(days).filter(k => isDay(k) && days[k] && days[k].a).sort()) {
+      const d = new Date(k + 'T12:00:00');
+      run = prev && Math.round((d - prev) / 864e5) === 1 ? run + 1 : 1;
+      best = Math.max(best, run); prev = d;
+    }
+    return best;
+  }
+  function ayatOnPage(pg) {
+    if (!PAGE_STARTS || S.list.length !== 114 || pg < 1 || pg > 604) return 0;
+    const cum = cumCounts(), g = ([sn, a]) => cum[sn - 1] + a - 1;
+    return (pg < 604 ? g(PAGE_STARTS[pg]) : cum[114]) - g(PAGE_STARTS[pg - 1]);
+  }
+  // Automatisch dagdoel: wat je vandaag nieuw leert (volgens je plan) + wat er vandaag te herhalen is.
+  // Eén keer per dag vastgezet (en opnieuw als je je plan aanpast), zodat het niet krimpt terwijl je herhaalt.
+  function goalParts() {
+    const P = getProgress(), t = P.days[today()] || {}, td = today();
+    // te herhalen: nog open, plus wat je vandaag al herhaald hebt (anders krimpt het doel tijdens het herhalen)
+    let due = 0;
+    for (const r of Object.values(P.ayat)) if (r.learned && (r.due <= td || (r.lr === td && r.since !== td))) due++;
+    let nw = 0;
+    const p = settings.plan;
+    if (p && !p.done) {
+      if (p.unit === 'page') nw = (t.np || 0) >= 1 ? 0 : Math.ceil(ayatOnPage(p.page) / (p.parts || 1));
+      else { const nr = newRange(); nw = nr ? Math.max(0, nr.to - nr.from + 1 - (t.n || 0)) : 0; }
+    }
+    return { nw: nw + (t.n || 0), due };
+  }
+  function dailyGoal() {
+    if (settings.goalMode === 'vast') return { g: Math.max(1, +settings.goal || 10), auto: false };
+    if (S.list.length !== 114) return { g: 0, auto: true, wait: true };
+    const td = today(), ag = settings.autoGoal;
+    if (!ag || ag.day !== td || ag.planAt !== (settings.planAt || 0)) {
+      const { nw, due } = goalParts();
+      settings.autoGoal = { day: td, planAt: settings.planAt || 0, g: nw + due, nw, due };
+      saveSettings();
+    }
+    const a = settings.autoGoal;
+    return { g: a.g, auto: true, nw: a.nw, due: a.due };
+  }
+
+  // Tijd in de app: telt alleen als de app zichtbaar is en je hem gebruikt (of aan het luisteren/reciteren bent).
+  const TIME = { pending: 0, last: Date.now() };
+  for (const ev of ['pointerdown', 'keydown', 'scroll', 'touchstart']) document.addEventListener(ev, () => { TIME.last = Date.now(); }, { passive: true });
+  function flushTime() {
+    if (!TIME.pending) return;
+    const P = getProgress(), d = P.days[today()] || (P.days[today()] = {});
+    d.t = (d.t || 0) + TIME.pending;
+    TIME.pending = 0;
+    store.quiet = true; store.set('hifz:progress', P); store.quiet = false; // niet meteen synchroniseren
+    renderTime(P);
+  }
+  function timeTick() {
+    const visible = !(typeof document.hidden === 'boolean' && document.hidden);
+    if (visible && (Date.now() - TIME.last < 90000 || S.listening || (typeof play !== 'undefined' && play.on))) TIME.pending += 15;
+    if (TIME.pending >= 60) flushTime();
+  }
+  if (typeof setInterval === 'function' && typeof window !== 'undefined' && window.document === document) setInterval(timeTick, 15000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushTime(); });
+  function renderTime(P) {
+    if (!$('#timeToday')) return;
+    const t = (P.days[today()] || {}).t || 0;
+    let week = 0;
+    for (let k = 0; k < 7; k++) { const d = new Date(); d.setDate(d.getDate() - k); week += (P.days[dkey(d)] || {}).t || 0; }
+    $('#timeToday').textContent = fmtMin(t + TIME.pending);
+    $('#timeWeek').textContent = fmtMin(week + TIME.pending);
+  }
+
+  // Prestaties: [id, symbool, naam, uitleg, test(statistiek)]
+  const ACH = [
+    ['first', '🌱', 'Eerste stap', 'Je eerste ayah gereciteerd', x => x.recited >= 1],
+    ['l10', '📖', '10 ayat', '10 ayat geleerd', x => x.learned >= 10],
+    ['l50', '📗', '50 ayat', '50 ayat geleerd', x => x.learned >= 50],
+    ['l100', '📚', '100 ayat', '100 ayat geleerd', x => x.learned >= 100],
+    ['l500', '🏛️', '500 ayat', '500 ayat geleerd', x => x.learned >= 500],
+    ['l1000', '💎', '1000 ayat', '1000 ayat geleerd', x => x.learned >= 1000],
+    ['fatiha', '🌸', 'Al-Fatiha', 'Al-Fatiha helemaal geleerd', x => x.surahDone.has(1)],
+    ['surah1', '⭐', 'Eerste surah', 'Een hele surah geleerd', x => x.surahDone.size >= 1],
+    ['surah10', '🌟', '10 surahs', '10 hele surahs geleerd', x => x.surahDone.size >= 10],
+    ['juzamma', '🌙', 'Juz Amma', 'Juz 30 helemaal geleerd', x => x.juzDone.has(30)],
+    ['juz1', '🏅', 'Eerste juz', 'Een hele juz geleerd', x => x.juzDone.size >= 1],
+    ['hafiz', '👑', 'Hafiz', 'De hele Koran geleerd', x => x.learned >= x.total],
+    ['s3', '🔥', '3 dagen', '3 dagen op rij geoefend', x => x.best >= 3],
+    ['s7', '🔥', 'Een week', '7 dagen op rij geoefend', x => x.best >= 7],
+    ['s30', '☄️', 'Een maand', '30 dagen op rij geoefend', x => x.best >= 30],
+    ['s100', '🌋', '100 dagen', '100 dagen op rij geoefend', x => x.best >= 100],
+    ['p10', '✨', 'Foutloos', '10 ayat foutloos uit je hoofd opgezegd', x => x.perfect >= 10],
+    ['p100', '🎯', 'Meesterlijk', '100 ayat foutloos uit je hoofd opgezegd', x => x.perfect >= 100],
+    ['w10', '🔤', 'Woordenschat', '10 woorden in Mijn woorden', x => x.words >= 10],
+    ['w50', '📝', 'Woordenkenner', '50 woorden in Mijn woorden', x => x.words >= 50],
+    ['d30', '📅', '30 oefendagen', 'Op 30 verschillende dagen geoefend', x => x.days >= 30],
+    ['t1', '⏱️', 'Eerste uur', '1 uur in de app geoefend', x => x.time >= 3600],
+    ['t10', '⌛', '10 uur', '10 uur in de app geoefend', x => x.time >= 36000],
+    ['t50', '🕰️', '50 uur', '50 uur in de app geoefend', x => x.time >= 180000]
+  ];
+  function achStats(D, P) {
+    const learned = D.st.filter(x => x !== 'new').length;
+    const surahDone = new Set(), juzDone = new Set();
+    D.surahs.forEach((c, i) => { if (learnedOf(c) === c.total) surahDone.add(i + 1); });
+    if (D.juzs) D.juzs.forEach((c, i) => { if (c.total && learnedOf(c) === c.total) juzDone.add(i + 1); });
+    let recited = 0, days = 0, time = 0;
+    for (const d of Object.values(P.days)) { recited += d.a || 0; if (d.a) days++; time += d.t || 0; }
+    return {
+      learned, total: D.total, surahDone, juzDone, recited, days, time: time + TIME.pending,
+      best: bestStreak(P.days), perfect: Object.values(P.ayat).filter(r => r.m).length, words: Object.keys(P.words || {}).length
+    };
+  }
+  function checkAchievements(D, P) {
+    const x = achStats(D, P), first = !P.ach;
+    P.ach = P.ach || {};
+    const got = ACH.filter(a => !P.ach[a[0]] && a[4](x));
+    if (!got.length) { if (first) store.set('hifz:progress', P); return; }
+    for (const a of got) P.ach[a[0]] = today();
+    store.set('hifz:progress', P);
+    const last = got[got.length - 1];
+    if (got.length === 1) toast(`🏆 Prestatie behaald: ${last[1]} ${last[2]}`);
+    else toast(`🏆 ${got.length} prestaties behaald, waaronder ${last[1]} ${last[2]}`);
+  }
+  function renderAch(P) {
+    const grid = $('#achGrid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    let n = 0;
+    for (const [id, icon, name, info] of ACH) {
+      const when = (P.ach || {})[id];
+      if (when) n++;
+      const d = document.createElement('div');
+      d.className = 'ach' + (when ? ' got' : '');
+      d.title = info + (when ? ` · behaald op ${fmtDay(when)}` : ' · nog niet behaald');
+      const i = document.createElement('span'); i.className = 'ach-i'; i.textContent = icon;
+      const t = document.createElement('span'); t.className = 'ach-t'; t.textContent = name;
+      const u = document.createElement('span'); u.className = 'ach-u'; u.textContent = when ? fmtDay(when) : info;
+      d.appendChild(i); d.appendChild(t); d.appendChild(u);
+      grid.appendChild(d);
+    }
+    $('#achCount').textContent = `${n} van ${ACH.length}`;
+  }
+  function tileClass(c) {
+    const l = learnedOf(c);
+    return l === 0 ? 'pg-new' : c.weak ? 'pg-weak' : c.strong === c.total ? 'pg-strong' : l === c.total ? 'pg-done' : 'pg-part';
+  }
+  function renderQuran(D) {
+    const learned = D.st.filter(x => x !== 'new').length, strong = D.st.filter(x => x === 'strong').length;
+    const pct = learned / D.total * 100;
+    $('#qPct').textContent = (pct > 0 && pct < 1 ? pct.toFixed(1).replace('.', ',') : Math.round(pct)) + '%';
+    $('#qSub').textContent = `${learned} van ${D.total} ayat geleerd${strong ? ` · ${strong} sterk` : ''}`;
+    const qb = $('#qBar');
+    qb.innerHTML = '';
+    const all = { strong, busy: D.st.filter(x => x === 'busy').length, weak: D.st.filter(x => x === 'weak').length, total: D.total };
+    for (const k of ['strong', 'busy', 'weak']) { if (!all[k]) continue; const i = document.createElement('i'); i.className = 'ov-' + k; i.style.width = (100 * all[k] / all.total) + '%'; qb.appendChild(i); }
+    const jg = $('#juzGrid');
+    jg.innerHTML = '';
+    if (!D.juzs) jg.innerHTML = '<p class="note">De juz-indeling wordt geladen…</p>';
+    else D.juzs.forEach((c, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'juz-tile ' + tileClass(c);
+      const l = learnedOf(c), p = Math.round(100 * l / (c.total || 1));
+      b.title = `Juz ${i + 1}: ${l}/${c.total} ayat geleerd${c.weak ? `, ${c.weak} zwak` : ''}`;
+      const n = document.createElement('b'); n.textContent = i + 1;
+      const v = document.createElement('span'); v.textContent = p + '%';
+      const f = document.createElement('i'); f.style.width = p + '%';
+      b.appendChild(n); b.appendChild(v); b.appendChild(f);
+      b.onclick = () => { const [sn, a] = JUZ_STARTS[i]; loadRange(sn, a, Math.min(S.list[sn - 1].count, a + 6)); };
+      jg.appendChild(b);
+    });
+    const sg = $('#surGrid');
+    sg.innerHTML = '';
+    D.surahs.forEach((c, i) => {
+      const meta = S.list[i];
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pg ' + tileClass(c);
+      b.title = `${meta.n}. ${meta.en}: ${learnedOf(c)}/${c.total} ayat geleerd${c.weak ? `, ${c.weak} zwak` : ''}`;
+      b.textContent = meta.n;
+      b.onclick = () => loadRange(meta.n, 1, Math.min(meta.count, 7));
+      sg.appendChild(b);
+    });
+  }
+  function renderDash(P) {
+    if (!$('#streak')) return;
+    const t = P.days[today()] || {};
+    // streak met vuurtje: brandt als je vandaag al geoefend hebt
+    const st = streak(P.days), lit = !!t.a;
+    $('#streak').textContent = st;
+    $('#streakLbl').textContent = st === 1 ? 'dag op rij' : 'dagen op rij';
+    $('#streakBox').classList.toggle('lit', lit);
+    $('#streakNote').textContent = lit ? (st > 1 ? 'Je reeks brandt. Tot morgen!' : 'Je vuurtje brandt. Kom morgen terug!')
+      : st ? 'Reciteer vandaag om je reeks te houden.' : 'Reciteer vandaag om een reeks te beginnen.';
+    $('#bestStreak').textContent = Math.max(st, bestStreak(P.days));
+    // dagdoel
+    const g = dailyGoal(), done = t.a || 0;
+    $('#goalNum').textContent = done;
+    $('#goalOf').textContent = g.wait || !g.g ? 'ayat vandaag' : `van ${g.g} ayat`;
+    $('#ringFg').style.strokeDashoffset = 326.73 * (1 - (g.g ? Math.min(1, done / g.g) : done ? 1 : 0));
+    $('#goalNote').textContent = !g.auto ? 'Vast dagdoel (aan te passen bij Instellingen)'
+      : g.wait ? '' : g.g === 0 && !settings.plan ? 'Maak een plan, dan vult de app je dagdoel in.'
+      : g.g === 0 ? 'Vandaag staat er niets gepland ✓'
+      : done >= g.g ? 'Dagdoel gehaald! ✓' : `Doel: ${g.nw} nieuw + ${g.due} herhalen`;
+    $('#acc').textContent = t.w ? Math.round(100 * (1 - (t.e || 0) / t.w)) + '%' : '–';
+    renderTime(P);
+    if (S.list.length === 114) {
+      const D = overviewData();
+      renderQuran(D);
+      checkAchievements(D, P);
+      renderAch(P);
+    }
+  }
+
   function renderStats() {
     renderWords();
     const P = getProgress();
-    const t = P.days[today()] || { a: 0, w: 0, e: 0 };
-    const goal = Math.max(1, +settings.goal || 10);
-    $('#goalNum').textContent = t.a;
-    $('#goalOf').textContent = `van ${goal} ayat`;
-    $('#ringFg').style.strokeDashoffset = 326.73 * (1 - Math.min(1, t.a / goal));
-    $('#streak').textContent = streak(P.days);
-    $('#acc').textContent = t.w ? Math.round(100 * (1 - t.e / t.w)) + '%' : '–';
-    if (S.surah) {
-      let m = 0;
-      for (let i = 1; i <= S.surah.count; i++) if ((P.ayat[S.surah.n + ':' + i] || {}).m) m++;
-      $('#spName').textContent = S.surah.en;
-      $('#spVal').textContent = `${m}/${S.surah.count}`;
-      $('#spBar').style.width = (100 * m / S.surah.count) + '%';
-    }
+    renderDash(P);
     const weak = Object.entries(P.ayat).filter(([, r]) => r.le > 0)
       .sort((x, y) => (y[1].e / y[1].c) - (x[1].e / x[1].c) || y[1].le - x[1].le).slice(0, 5);
     renderPlan();
@@ -3192,8 +3399,8 @@
     renderStats();
   }
 
-  // Tabbladen (telefoon en tablet): Reciteer, Kiezen, Vandaag, Voortgang, Instellingen.
-  const TABS = ['reciteer', 'kies', 'vandaag', 'voortgang', 'instel'];
+  // Tabbladen: Reciteer, Kiezen, Dashboard, Instellingen.
+  const TABS = ['reciteer', 'kies', 'dash', 'instel'];
   let stayOnTab = false; // keuzes in het tabblad Kiezen laden de tekst zonder van tabblad te wisselen
   function showTab(t) {
     if (!TABS.includes(t)) t = 'reciteer';
@@ -3266,6 +3473,9 @@
     $('#loop').addEventListener('change', e => { settings.loop = e.target.checked; saveSettings(); });
     $('#goal').value = settings.goal;
     $('#goal').addEventListener('change', e => { settings.goal = clamp(+e.target.value || 10, 1, 1000); settings.goalAt = Date.now(); e.target.value = settings.goal; saveSettings(); renderStats(); });
+    $('#goalMode').value = settings.goalMode === 'vast' ? 'vast' : 'auto';
+    $('#goalFld').hidden = settings.goalMode !== 'vast';
+    $('#goalMode').addEventListener('change', e => { settings.goalMode = e.target.value === 'vast' ? 'vast' : 'auto'; settings.goalAt = Date.now(); $('#goalFld').hidden = settings.goalMode !== 'vast'; saveSettings(); renderStats(); });
 
     $('#micBtn').addEventListener('click', () => S.listening ? stopListening() : startListening());
     $('#playBtn').addEventListener('click', () => play.on ? stopAudio() : startAudio(S.finished ? 0 : currentAyah()));
@@ -3378,6 +3588,7 @@
       sel.appendChild(o);
     }
     renderStats();
+    if (!PAGE_STARTS || !JUZ_STARTS) loadPageStarts().then(renderStats).catch(() => { /* zonder juz-indeling */ });
     backupReminder();
     initSync();
     if (settings.view === 'page') loadPages(settings.page || 1, settings.pageTo || settings.page || 1);
@@ -3385,7 +3596,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, renderStats, dailyGoal, achStats, bestStreak, flushTime, time: TIME, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).
