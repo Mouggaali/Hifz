@@ -1,10 +1,11 @@
 // Rekenkern voor het FastConformer-Koranmodel (mohammed/fastconformer-quran-ar, zie
-// models/fastconformer-quran-v1/README.md). Schrijft uit wat je zegt: anders dan het Whisper-model
+// models/fastconformer-quran-v2/README.md). Schrijft uit wat je zegt: anders dan het Whisper-model
 // vult dit model geen woorden aan die je niet zei, omdat het elk stukje geluid aan een moment koppelt.
 // Gebruikt door fc-worker.js (browser) en de tests (Node).
 //
 // ort: onnxruntime (web of node). load(naam, voortgang) -> Uint8Array met de inhoud van een modelbestand.
-export async function createFC(ort, load, { sessionOptions = {} } = {}) {
+// encoderProviders: bijv. ['webgpu', 'wasm'] om de encoder op de grafische kaart te laten rekenen.
+export async function createFC(ort, load, { sessionOptions = {}, encoderProviders = null } = {}) {
   const meta = JSON.parse(new TextDecoder().decode(await load('model.json')));
   const vocab = JSON.parse(new TextDecoder().decode(await load('vocab.json')));
   const BLANK = vocab.length;
@@ -20,8 +21,21 @@ export async function createFC(ort, load, { sessionOptions = {} } = {}) {
   for (const p of parts) { encBytes.set(p, off); off += p.length; }
   parts.length = 0;
   const opts = { executionProviders: ['wasm'], graphOptimizationLevel: 'all', ...sessionOptions };
-  const enc = await ort.InferenceSession.create(encBytes, opts);
-  const dec = await ort.InferenceSession.create(await load(meta.decoder), opts);
+  let enc = null, device = 'wasm';
+  if (encoderProviders) {
+    try { enc = await ort.InferenceSession.create(encBytes, { ...opts, executionProviders: encoderProviders }); device = encoderProviders[0]; }
+    catch { enc = null; }
+  }
+  if (!enc) enc = await ort.InferenceSession.create(encBytes, opts);
+  // RNN-T in twee kleine modellen: de voorspeller (embedding + LSTM) draait alleen na een uitgesproken
+  // teken; de "joint" beoordeelt een hele reeks audioframes in één keer.
+  const pred = await ort.InferenceSession.create(await load(meta.pred), opts);
+  const joint = await ort.InferenceSession.create(await load(meta.joint), opts);
+  const JH = 640;
+  async function predict(y, h, c) {
+    const r = await pred.run({ y: new ort.Tensor('int64', BigInt64Array.from([BigInt(y)]), [1, 1]), h, c });
+    return { g: r.g.data, h: r.h2, c: r.c2 };
+  }
 
   // ---- Mel-spectrogram zoals NeMo (pre-emphasis 0,97; n_fft 512; venster 400; stap 160; 80 mels) ----
   const N = 512, HOP = 160, MELS = 80, BINS = 257, DITHER = 5e-4;
@@ -98,39 +112,46 @@ export async function createFC(ort, load, { sessionOptions = {} } = {}) {
     const t0 = Date.now();
     if (audio.length < 1600) return { text: '', ms: 0 };
     const { mel, T } = features(audio);
+    const tMel = Date.now();
     const eo = await enc.run({
       audio_signal: new ort.Tensor('float32', mel, [1, MELS, T]),
       length: new ort.Tensor('int64', BigInt64Array.from([BigInt(T)]), [1])
     });
     const outs = eo.outputs, D = outs.dims[1], TT = Number(eo.encoded_lengths.data[0]), stride = outs.dims[2];
     const t1 = Date.now();
-    const frame = new Float32Array(D);
-    let s1 = new ort.Tensor('float32', new Float32Array(640), [1, 1, 640]);
-    let s2 = new ort.Tensor('float32', new Float32Array(640), [1, 1, 640]);
-    let last = BLANK;
+    // encoderuitvoer per frame op een rij: eT[t] = 512 getallen
+    const ed = outs.data, eT = new Float32Array(TT * D);
+    for (let c = 0; c < D; c++) for (let t = 0; t < TT; t++) eT[t * D + c] = ed[c * stride + t];
+    // voorspeller na "begin" (blank als startteken; zijn embedding is nul)
+    let st = await predict(BLANK, new ort.Tensor('float32', new Float32Array(JH), [1, 1, JH]), new ort.Tensor('float32', new Float32Array(JH), [1, 1, JH]));
     const ids = [];
-    const tlen = new ort.Tensor('int32', Int32Array.from([1]), [1]);
-    for (let t = 0; t < TT; t++) {
-      for (let c = 0; c < D; c++) frame[c] = outs.data[c * stride + t];
-      const ft = new ort.Tensor('float32', frame.slice(), [1, D, 1]);
-      for (let sym = 0; sym < 10; sym++) {
-        const r = await dec.run({
-          encoder_outputs: ft,
-          targets: new ort.Tensor('int32', Int32Array.from([last]), [1, 1]),
-          target_length: tlen,
-          input_states_1: s1, input_states_2: s2
-        });
-        const lg = r.outputs.data; // [1,1,1,V+1]
-        let k = 0;
-        for (let i = 1; i < lg.length; i++) if (lg[i] > lg[k]) k = i;
-        if (k === BLANK) break;
-        ids.push(k); last = k; s1 = r.output_states_1; s2 = r.output_states_2;
+    const B = 24; // frames per beoordeling
+    let t = 0, symFrame = -1, sym = 0;
+    while (t < TT) {
+      const n = Math.min(B, TT - t);
+      const r = await joint.run({
+        e: new ort.Tensor('float32', eT.slice(t * D, (t + n) * D), [n, D]),
+        g: new ort.Tensor('float32', st.g, [1, JH])
+      });
+      const lg = r.logits.data, V = r.logits.dims[1];
+      // eerste frame in deze reeks waar iets anders dan "niets" (blank) het waarschijnlijkst is
+      let hit = -1, k = BLANK;
+      for (let i = 0; i < n && hit < 0; i++) {
+        let best = 0;
+        for (let v = 1; v < V; v++) if (lg[i * V + v] > lg[i * V + best]) best = v;
+        if (best !== BLANK) { hit = i; k = best; }
       }
+      if (hit < 0) { t += n; continue; }
+      const f = t + hit;
+      sym = f === symFrame ? sym + 1 : 1; symFrame = f;
+      ids.push(k);
+      st = await predict(k, st.h, st.c);
+      t = sym >= 10 ? f + 1 : f; // na een teken hetzelfde frame opnieuw bekijken (max. 10 tekens per frame)
     }
     const text = ids.map(i => vocab[i]).join('').replace(/▁/g, ' ').trim();
-    return { text, ms: Date.now() - t0, encMs: t1 - t0 };
+    return { text, ms: Date.now() - t0, melMs: tMel - t0, encMs: t1 - tMel, decMs: Date.now() - t1, steps: ids.length };
   }
 
   await transcribe(new Float32Array(16000)); // opwarmen
-  return { transcribe };
+  return { transcribe, device };
 }

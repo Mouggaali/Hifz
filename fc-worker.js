@@ -1,8 +1,10 @@
 // Achtergrondtaak voor het FastConformer-Koranmodel: schrijft elk opgenomen stukje uit (zie fc-core.js).
-import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/ort.wasm.min.mjs';
+// De WebGPU-uitvoering van onnxruntime: de encoder rekent dan op de grafische kaart (vaak 2× sneller);
+// zonder WebGPU valt alles terug op de processor (wasm).
+import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/ort.webgpu.min.mjs';
 import { createFC } from './fc-core.js';
 
-const NAME = 'fastconformer-quran-v1';
+const NAME = 'fastconformer-quran-v2';
 const BASE = new URL(`./models/${NAME}/`, self.location.href).href;
 const CACHE = 'hifz-model-' + NAME; // de bestanden blijven bewaard, ook zonder internet
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/';
@@ -56,7 +58,9 @@ function getFC() {
   if (!fcP) {
     fcP = (async () => {
       try { expected = JSON.parse(new TextDecoder().decode(await load('model.json'))).bytes || 0; } catch { /* zonder totaal */ }
-      return createFC(ort, load);
+      let gpu = false;
+      try { gpu = !!(self.navigator.gpu && await self.navigator.gpu.requestAdapter()); } catch { gpu = false; }
+      return createFC(ort, load, { encoderProviders: gpu ? ['webgpu'] : null });
     })().catch(err => { fcP = null; throw err; });
   }
   return fcP;
@@ -67,7 +71,7 @@ let chain = Promise.resolve();
 self.onmessage = e => { chain = chain.then(() => handle(e.data)).catch(() => {}); };
 async function handle(m) {
   if (m.type === 'load') {
-    try { await getFC(); self.postMessage({ type: 'ready', model: m.model }); }
+    try { const fc = await getFC(); self.postMessage({ type: 'ready', model: m.model, device: fc.device }); }
     catch (err) { self.postMessage({ type: 'error', model: m.model, message: String((err && err.message) || err) }); }
   } else if (m.type === 'asr' || m.type === 'transcribe') {
     try {

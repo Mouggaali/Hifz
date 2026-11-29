@@ -218,10 +218,17 @@
 
   /* ---------- Toestand ---------- */
   const settings = Object.assign(
-    { surah: 1, from: 1, to: 7, vis: 'visible', reciter: 'ar.alafasy', repeat: '1', speed: '1', loop: false, lang: 'ar-SA', goal: 10, engine: 'google' },
+    { surah: 1, from: 1, to: 7, vis: 'visible', reciter: 'ar.alafasy', repeat: '1', speed: '1', loop: false, lang: 'ar-SA', goal: 10, engine: 'fc', fcMigrated: true },
     store.get('hifz:settings', {})
   );
   if (settings.engine === 'tarteel-base') settings.engine = 'tarteel';
+  // Eenmalig: wie het Tarteel-model gebruikte, gaat over op het betere FastConformer-model.
+  let movedToFc = false;
+  if (!settings.fcMigrated) {
+    if (settings.engine === 'tarteel') { settings.engine = 'fc'; movedToFc = true; }
+    settings.fcMigrated = true;
+    store.set('hifz:settings', settings);
+  }
   const saveSettings = () => store.set('hifz:settings', settings);
 
   const S = {
@@ -1183,6 +1190,8 @@
     const btn = (label, primary, fn) => { const b = el('button', 'btn' + (primary ? ' primary' : ''), label); b.type = 'button'; b.onclick = fn; act.appendChild(b); return b; };
     const listen = btn('▶ Woord beluisteren', false, () => { if (wordAudio) { audio.pause(); new Audio(wordAudio).play().catch(() => toast('Audio kon niet starten.', 'warn')); } });
     listen.disabled = true;
+    const saveBtn = btn('＋ Bewaar in Mijn woorden', false, () => {});
+    saveBtn.disabled = true;
     const st = S.status[i];
     if (st === 'ok' || st === 'err') btn(st === 'err' ? 'Dit was goed' : 'Dit was fout', false, () => { dlg.close(); correctWord(i, st === 'err' ? 'ok' : 'err'); });
     btn('Sluiten', true, () => dlg.close());
@@ -1203,6 +1212,13 @@
 
     try { await loadMorph(); } catch { rootBox.textContent = 'De wortelgegevens konden niet geladen worden.'; }
     const m = MORPH.d ? morphOf(s, a, wi) : null;
+    // bewaren in Mijn woorden (ook zonder wortelgegevens)
+    const rec = { f: w.d, loc: `${s}:${a}:${wi}`, tl: q && q.transliteration ? q.transliteration.text || '' : '', en: q && q.translation ? q.translation.text || '' : '', lem: m ? m.lemma : w.n, root: m ? m.root : '' };
+    const isSaved = () => !!(getProgress().words || {})[wordKey(rec.lem, rec.root)];
+    const label = () => { saveBtn.textContent = isSaved() ? '✓ In Mijn woorden' : '＋ Bewaar in Mijn woorden'; };
+    label();
+    saveBtn.disabled = false;
+    saveBtn.onclick = () => { const ok = toggleWord(rec); label(); toast(ok ? 'Bewaard in Mijn woorden.' : 'Uit Mijn woorden gehaald.'); };
     if (m) {
       const rows = [['Grondvorm', m.lemma || '—'], ['Woordsoort', POS_NL[m.pos] || '—']];
       for (const [k, v] of rows) { const r = el('div', 'wd-row'); r.appendChild(el('span', 'wd-k', k)); r.appendChild(el('span', k === 'Grondvorm' ? 'wd-v ar' : 'wd-v', v)); info.appendChild(r); }
@@ -1242,6 +1258,141 @@
       const t = (await loadTranslation(s, ed))[a - 1];
       if (t) { trBox.appendChild(el('span', 'wd-k', `Ayah ${a} (Nederlands, ${TR_EDS[ed]})`)); trBox.appendChild(el('p', '', t)); }
     } catch { /* zonder vertaling */ }
+  }
+
+  /* ---------- Mijn woorden: bewaarde woorden overhoren ---------- */
+  // Bewaard in de voortgang (P.words), dus ook in de back-up. Eén kaartje per grondvorm + wortel.
+  const wordKey = (lem, root) => (root || '-') + '|' + (lem || '');
+  const wordAudioUrl = loc => { const [s, a, w] = loc.split(':').map(Number); return `https://audio.qurancdn.com/wbw/${String(s).padStart(3, '0')}_${String(a).padStart(3, '0')}_${String(w).padStart(3, '0')}.mp3`; };
+  function playWord(loc) { audio.pause(); new Audio(wordAudioUrl(loc)).play().catch(() => toast('Audio kon niet starten.', 'warn')); }
+  function wordsList() { return Object.entries(getProgress().words || {}); }
+  function wordsDue() { const t = today(); return wordsList().filter(([, r]) => r.learned && r.due <= t); }
+  function toggleWord(rec) {
+    const P = getProgress();
+    P.words = P.words || {};
+    const k = wordKey(rec.lem, rec.root);
+    let saved;
+    if (P.words[k]) { delete P.words[k]; saved = false; }
+    else { P.words[k] = { ...rec, added: today() }; saved = true; }
+    store.set('hifz:progress', P);
+    renderWords();
+    return saved;
+  }
+  function renderWords() {
+    const all = wordsList();
+    if (!$('#wordsSum')) return;
+    const due = wordsDue().length, fresh = all.filter(([, r]) => !r.learned).length;
+    $('#wordsSum').textContent = all.length
+      ? `${all.length} ${all.length === 1 ? 'woord' : 'woorden'} · ${due} te herhalen${fresh ? ` · ${fresh} nieuw` : ''}`
+      : 'Nog leeg. Tik op een woord in de tekst en kies "Bewaar in Mijn woorden".';
+    $('#wordsPractice').disabled = !(due || fresh);
+    $('#wordsListBtn').hidden = !all.length;
+  }
+  const W = { queue: [], i: 0, known: 0, done: 0 };
+  function wEl(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function openWordsDlg(title) {
+    $('#wpTitle').textContent = title;
+    $('#wpBody').innerHTML = ''; $('#wpActions').innerHTML = '';
+    const d = $('#wordsDlg');
+    if (typeof d.showModal === 'function' && !d.open) d.showModal();
+  }
+  function wpButton(label, primary, fn) { const b = wEl('button', 'btn' + (primary ? ' primary' : ''), label); b.type = 'button'; b.onclick = fn; $('#wpActions').appendChild(b); return b; }
+  // Oefenen: eerst wat aan de beurt is, dan nieuwe woorden; maximaal 10 per keer.
+  function practiceWords() {
+    const t = today();
+    const due = wordsDue().sort((a, b) => (a[1].due < b[1].due ? -1 : 1));
+    const fresh = wordsList().filter(([, r]) => !r.learned).sort((a, b) => (a[1].added < b[1].added ? -1 : 1));
+    W.queue = due.concat(fresh).slice(0, 10).map(([k]) => k);
+    W.i = 0; W.known = 0; W.done = 0;
+    if (!W.queue.length) { toast('Er zijn nu geen woorden te herhalen.'); return; }
+    loadMorph().catch(() => {});
+    showCard(false);
+  }
+  function showCard(back) {
+    const k = W.queue[W.i];
+    const r = (getProgress().words || {})[k];
+    if (!r) { nextCard(); return; }
+    openWordsDlg(`Mijn woorden · ${W.i + 1} van ${W.queue.length}`);
+    const body = $('#wpBody');
+    const [s, a] = r.loc.split(':').map(Number);
+    body.appendChild(wEl('div', 'wd-ar', r.f));
+    body.appendChild(wEl('div', 'wd-sub', `uit ${surahEn(s)} ${s}:${a}`));
+    if (back) {
+      const m = wEl('div', 'wd-mean');
+      m.appendChild(wEl('span', 'wd-tl', r.tl || ''));
+      m.appendChild(wEl('span', 'wd-en', r.en ? '“' + r.en + '”' : '—'));
+      body.appendChild(m);
+      const rows = [['Grondvorm', r.lem || '—']];
+      if (r.root) rows.push(['Wortel', [...r.root].join(' ')]);
+      for (const [kk, v] of rows) { const row = wEl('div', 'wd-row'); row.appendChild(wEl('span', 'wd-k', kk)); row.appendChild(wEl('span', 'wd-v ar', v)); body.appendChild(row); }
+      // een paar verwante vormen uit dezelfde wortel
+      if (r.root && MORPH.d) {
+        const ri = MORPH.d.roots.indexOf(r.root) + 1, fam = ri ? MORPH.byRoot.get(ri) : null;
+        if (fam && fam.size > 1) {
+          const forms = [...fam.entries()].sort((x, y) => y[1].length - x[1].length).map(([l]) => MORPH.d.lemmas[l - 1]).filter(l => l && l !== r.lem).slice(0, 3);
+          if (forms.length) body.appendChild(wEl('p', 'note', 'Uit dezelfde wortel: ' + forms.join(' · ')));
+        }
+      }
+    }
+    wpButton('▶', false, () => playWord(r.loc)).title = 'Woord beluisteren';
+    if (!back) wpButton('Toon betekenis', true, () => showCard(true));
+    else {
+      wpButton('Wist ik niet', false, () => gradeWord(k, false));
+      wpButton('Wist ik', true, () => gradeWord(k, true));
+    }
+  }
+  function gradeWord(k, known) {
+    const P = getProgress();
+    const r = P.words && P.words[k];
+    if (r) { srsUpdate(r, known ? 0 : 2, 0); store.set('hifz:progress', P); }
+    W.done++; if (known) W.known++;
+    // niet geweten: aan het eind van deze ronde nog een keer
+    if (!known && W.queue.filter(x => x === k).length < 2) W.queue.push(k);
+    nextCard();
+  }
+  function nextCard() {
+    W.i++;
+    if (W.i < W.queue.length) { showCard(false); return; }
+    $('#wordsDlg').close();
+    renderWords();
+    showDialog('Woorden geoefend', [[W.done, 'kaartjes'], [W.known, 'wist je'], [wordsDue().length, 'nog te herhalen']], [],
+      [{ label: 'Sluiten', primary: true, fn: () => {} }]);
+  }
+  // Lijst van alle bewaarde woorden, per wortel.
+  function listWords() {
+    const all = wordsList();
+    openWordsDlg(`Mijn woorden (${all.length})`);
+    const groups = new Map();
+    for (const [k, r] of all) { const g = r.root || ''; if (!groups.has(g)) groups.set(g, []); groups.get(g).push([k, r]); }
+    const body = $('#wpBody');
+    for (const [root, items] of [...groups.entries()].sort((a, b) => b[1].length - a[1].length)) {
+      body.appendChild(wEl('div', 'wl-root', root ? [...root].join(' ') : 'zonder wortel'));
+      const ul = wEl('ul', 'wd-fam');
+      for (const [k, r] of items) {
+        const li = wEl('li');
+        li.appendChild(wEl('span', 'wd-lem', r.f));
+        li.appendChild(wEl('span', 'wd-fen', r.en || ''));
+        const [s, a] = r.loc.split(':').map(Number);
+        const go = wEl('button', 'link', `${s}:${a}`); go.type = 'button'; go.title = 'Open deze ayah';
+        go.onclick = () => { $('#wordsDlg').close(); loadRange(s, a, a); };
+        li.appendChild(go);
+        const del = wEl('button', 'link', '✕'); del.type = 'button'; del.title = 'Weghalen uit Mijn woorden';
+        del.onclick = () => { const P = getProgress(); if (P.words) delete P.words[k]; store.set('hifz:progress', P); renderWords(); li.remove(); };
+        li.appendChild(del);
+        ul.appendChild(li);
+      }
+      body.appendChild(ul);
+    }
+    wpButton('Sluiten', true, () => $('#wordsDlg').close());
+  }
+  // Back-up: alleen bekende velden overnemen.
+  function cleanWord(r) {
+    if (!r || typeof r !== 'object' || typeof r.loc !== 'string' || !/^\d{1,3}:\d{1,3}:\d{1,3}$/.test(r.loc)) return null;
+    const o = { loc: r.loc };
+    for (const k of ['f', 'tl', 'en', 'lem', 'root']) if (typeof r[k] === 'string') o[k] = r[k].slice(0, 200);
+    for (const k of ['int', 'ease', 'learned']) if (Number.isFinite(r[k])) o[k] = r[k];
+    for (const k of ['lr', 'due', 'since', 'added']) if (isDay(r[k])) o[k] = r[k];
+    return o;
   }
 
   /* ---------- Overzicht van je voortgang ---------- */
@@ -1473,6 +1624,13 @@
       const mine = cur.ayat[k];
       if (!mine || last(c) > last(mine) || (last(c) === last(mine) && (c.c || 0) > (mine.c || 0))) { cur.ayat[k] = c; ayat++; }
     }
+    for (const [k, r] of Object.entries(inc.words || {})) {
+      const c = cleanWord(r);
+      if (!c || typeof k !== 'string' || k.length > 200) continue;
+      cur.words = cur.words || {};
+      const mine = cur.words[k];
+      if (!mine || (c.lr || c.added || '') > (mine.lr || mine.added || '')) cur.words[k] = c;
+    }
     for (const [k, v] of Object.entries(inc.days || {})) {
       if (!isDay(k) || !v || typeof v !== 'object') continue;
       const m = cur.days[k] || {}, o = {};
@@ -1526,6 +1684,7 @@
   }
 
   function renderStats() {
+    renderWords();
     const P = getProgress();
     const t = P.days[today()] || { a: 0, w: 0, e: 0 };
     const goal = Math.max(1, +settings.goal || 10);
@@ -1695,7 +1854,7 @@
     'tarteel': { name: 'whisper-tiny-ar-quran-v2', label: 'Tarteel-model', worker: 'asr-worker.js' },
     'tarteel-base': { name: 'whisper-tiny-ar-quran-v2', label: 'Tarteel-model', worker: 'asr-worker.js' }, // oude keuze → zelfde model
     // FastConformer: schrijft uit wat je zegt (vult geen woorden aan); daarna dezelfde vergelijking als bij Google.
-    'fc': { name: 'fastconformer-quran-v1', label: 'FastConformer-model', worker: 'fc-worker.js', asr: true }
+    'fc': { name: 'fastconformer-quran-v2', label: 'FastConformer-model', worker: 'fc-worker.js', asr: true }
   };
   // Gemiddelde log-kans per woord waaronder een woord als fout/overgeslagen telt. Afgesteld op
   // recitaties van gewone reciteurs (RetaSy): ±2% van de goede woorden komt eronder.
@@ -1754,7 +1913,8 @@
       } else if (m.type === 'ready') {
         if (m.model !== M.model) return; // antwoord voor een model dat intussen niet meer gekozen is
         M.state = 'ready';
-        modelStatus(`${curLabel()} staat klaar op dit apparaat ✓`, 'ok');
+        M.device = m.device || '';
+        modelStatus(`${curLabel()} staat klaar op dit apparaat ✓${M.device === 'webgpu' ? ' (rekent op de grafische kaart)' : ''}`, 'ok');
         M.waiters.splice(0).forEach(w => w.ok());
       } else if (m.type === 'error') {
         if (m.model && m.model !== M.model) return;
@@ -1816,11 +1976,29 @@
     };
   }
 
+  // Bij het openen alleen laden als het model al op dit apparaat staat; anders eerst vragen
+  // (ongeveer 100 MB): via de knop, of vanzelf bij de eerste tik op de microfoon.
+  async function preloadModel() {
+    let have = M.state === 'ready' || M.state === 'loading';
+    if (!have && isAsr()) {
+      try { have = await caches.has('hifz-model-' + curModel()); } catch { have = true; }
+    } else have = true;
+    if (have) { loadModel().catch(() => {}); return; }
+    modelStatus(`Het ${curLabel()} staat nog niet op dit apparaat (ongeveer 100 MB, liefst via wifi). `);
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'link'; b.textContent = 'Nu downloaden';
+    b.onclick = () => loadModel().catch(() => {});
+    $('#modelStatus').appendChild(b);
+  }
   function loadModel() {
     const want = curModel();
     if (M.model !== want) { M.model = want; M.state = 'idle'; } // ander model gekozen
     if (M.state === 'ready') return Promise.resolve();
-    ensureWorker();
+    try { ensureWorker(); } catch (err) { // geen achtergrondtaken in deze browser
+      M.state = 'error';
+      modelStatus('Het model kan in deze browser niet draaien. Kies Google.', 'warn');
+      return Promise.reject(err);
+    }
     const p = new Promise((ok, fail) => M.waiters.push({ ok, fail }));
     if (M.state !== 'loading') {
       M.state = 'loading';
@@ -1843,7 +2021,8 @@
     if (!v || !v.speaking || M.busy || M.queue.length || M.state !== 'ready') return;
     if (!S.words.length || S.finished || S.p >= S.words.length || M.carry2) return;
     const recent = M.stats.slice(-5);
-    if (!speculative && recent.length && recent.reduce((t, x) => t + x.ms, 0) / recent.length > 2500) return; // te traag apparaat
+    // te traag apparaat: dan alleen de controle bij je pauze (bij FastConformer strenger: elke controle rekent de hele zin)
+    if (!speculative && recent.length && recent.reduce((t, x) => t + x.ms, 0) / recent.length > (isAsr() ? 1500 : 2500)) return;
     // het stuk tot nu toe, inclusief de staart: het wegstervende einde van een woord (madd) hoort erbij
     const frames = v.seg;
     const audio = new Float32Array(frames.length * FRAME);
@@ -2006,7 +2185,7 @@
   // FastConformer: het model schrijft telkens de hele zin uit (alles sinds je laatste lange pauze), want
   // met de hele zin als context herkent het veel beter dan losse stukjes. Elke nieuwe uitkomst wordt
   // opnieuw uitgelijnd vanaf het begin van de zin; zo kan een later stukje een eerder woord verbeteren.
-  const UTT_GAP_MS = 1500, UTT_MAX_S = 12;
+  const UTT_GAP_MS = 1500, UTT_MAX_S = 8; // korter = minder dubbel rekenen per controle
   // De zin bevat álle geluid sinds het begin (ook stille stukjes): het model hoort graag de hele context.
   function newUtt(frames = []) {
     M.utt = { frames: frames.slice(), open: true, p: S.p, mism: S.mism, st: S.status.slice(), heard: heardFinal };
@@ -2536,12 +2715,12 @@
         if (k === 'speed') audio.playbackRate = +settings.speed;
         if (k === 'reciter' && play.on) playCurrent();
         if (k === 'engine') updateEngineUi();
-        if (k === 'engine' && isModel()) loadModel().catch(() => {});
+        if (k === 'engine' && isModel()) preloadModel();
         if ((k === 'lang' || k === 'engine') && wasListening) startListening();
       });
     }
     updateEngineUi();
-    if (isModel()) loadModel().catch(() => {});
+    if (isModel()) preloadModel();
     $('#trSel').value = trOn() ? settings.tr : 'off';
     $('#trSel').addEventListener('change', e => setTranslation(e.target.value));
     $('#loop').checked = !!settings.loop;
@@ -2601,6 +2780,8 @@
     $('#overviewBtn').addEventListener('click', openOverview);
     document.querySelectorAll('#ovTabs button').forEach(b => b.addEventListener('click', () => { ovTab = b.dataset.t; renderOverview(); }));
     $('#ovClose').addEventListener('click', () => $('#overview').close());
+    $('#wordsPractice').addEventListener('click', practiceWords);
+    $('#wordsListBtn').addEventListener('click', listWords);
     $('#planSave').addEventListener('click', savePlan);
     $('#planCancel').addEventListener('click', () => $('#planDlg').close());
     $('#planUnit').addEventListener('change', updatePlanDialog);
@@ -2621,7 +2802,7 @@
     const t = isModel();
     $('#langFld').hidden = t;
     $('#srNote').textContent = t && isAsr()
-      ? 'Proef: een Koran-spraakmodel (FastConformer) draait op je eigen apparaat; je stem verlaat je apparaat niet. Het schrijft uit wat je zegt, ook bij gewone stemmen, en vult geen woorden aan die je niet zei. De eerste keer wordt het eenmalig gedownload (ongeveer 100 MB, liefst via wifi). Werkt het best op een recente telefoon of computer.'
+      ? 'Een Koran-spraakmodel (FastConformer) draait op je eigen apparaat; je stem verlaat je apparaat niet. Het schrijft uit wat je zegt, ook bij gewone stemmen, en vult geen woorden aan die je niet zei. De eerste keer wordt het eenmalig gedownload (ongeveer 100 MB, liefst via wifi); daarna werkt het ook zonder internet.'
       : t ? `Proef: het Koran-spraakmodel van Tarteel draait op je eigen apparaat; je stem verlaat je apparaat niet. Het model controleert per stukje (na een korte pauze) welke van de verwachte woorden je zei. De eerste keer wordt het eenmalig gedownload (ongeveer 65 MB, liefst via wifi).`
       : SR ? 'Je stem wordt via de spraakdienst van je browser (Google of Microsoft) omgezet naar tekst.'
         : 'Deze browser ondersteunt de spraakdienst van Google niet. Gebruik Chrome of Edge, of kies hierboven het Tarteel-model.';
@@ -2634,6 +2815,7 @@
   async function init() {
     updatePersonalThr();
     wire();
+    if (movedToFc) toast('Herkenning staat nu op het FastConformer-model: dat herkent beter en springt niet vooruit. Het Tarteel-model kun je links bij Herkenning nog kiezen.');
     if (!SR) {
       const b = document.createElement('div');
       b.className = 'banner';
@@ -2660,7 +2842,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, loadTranslation, setTranslation, showSimilarDialog, similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).

@@ -97,9 +97,9 @@
     <h3>Herkenning</h3>
     <label class="fld"><span>Herkenning door</span>
       <select id="engine">
-        <option value="google">Google (snel, via internet)</option>
-        <option value="tarteel">Tarteel-model (proef, op je apparaat)</option>
-        <option value="fc">FastConformer-model (nieuw, proef, op je apparaat)</option>
+        <option value="fc">FastConformer-model (aanbevolen, op je apparaat)</option>
+        <option value="tarteel">Tarteel-model (ouder model, op je apparaat)</option>
+        <option value="google">Google (via internet)</option>
       </select>
     </label>
     <p class="note" id="modelStatus"></p>
@@ -160,6 +160,11 @@
       <ul id="planManzil" class="plan-list"></ul>
       <p class="note" id="planTotal"></p>
     </section>
+    <section class="words-box">
+      <div class="plan-h"><h3>Mijn woorden</h3><button type="button" class="link" id="wordsListBtn">Lijst</button></div>
+      <p class="note" id="wordsSum"></p>
+      <button type="button" class="btn sm" id="wordsPractice">Oefenen</button>
+    </section>
     <h3>Voortgang</h3>
     <div class="goal">
       <svg viewBox="0 0 120 120" class="ring" aria-hidden="true">
@@ -219,6 +224,12 @@
   <div class="sum-kpis" id="sumKpis"></div>
   <ul class="sum-list" id="sumList"></ul>
   <div class="sum-actions" id="sumActions"></div>
+</dialog>
+
+<dialog id="wordsDlg" class="wd-dlg">
+  <h2 id="wpTitle">Mijn woorden</h2>
+  <div id="wpBody"></div>
+  <div class="sum-actions" id="wpActions"></div>
 </dialog>
 
 <dialog id="wordDlg" class="wd-dlg">

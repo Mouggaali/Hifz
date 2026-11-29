@@ -1,0 +1,1 @@
+{"encoder": ["encoder.onnx.part0", "encoder.onnx.part1"], "pred": "pred.onnx", "joint": "joint.onnx", "bytes": 103067675}
