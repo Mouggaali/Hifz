@@ -14,6 +14,7 @@ Een web-app om de Koran te memoriseren. Je reciteert uit je hoofd terwijl de app
 - **Herhaalschema:** de app plant zelf wanneer je een ayah herhaalt. Ayat met fouten komen snel terug, foutloze steeds later.
 - **Dagplan:** nieuw leren (een aantal ayat, of ¼, ½ of 1 mushaf-pagina per dag), recent geleerd herhalen en oude stof herhalen.
 - **Audio** van Alafasy, Al-Husary en Al-Minshawi, met herhalen en snelheid.
+- **Proef: FastConformer-model.** Een tweede Koran-spraakmodel ([fastconformer-quran-ar](models/fastconformer-quran-v1/README.md), CC BY 4.0, ongeveer 100 MB). Het schrijft uit wat je zegt, ook bij gewone stemmen, en koppelt elk stukje geluid aan een moment. Daardoor vult het geen woorden aan die je niet zei (het Tarteel-model deed dat soms bij bekende ayat). Het hoort telkens de hele zin sinds je laatste lange pauze.
 - **Zelf corrigeren:** tik op een woord om het goed of fout te rekenen (met Ongedaan maken); je herhaalschema wordt meteen bijgewerkt. Bij het Tarteel-model past de app de drempel voorzichtig aan je correcties aan.
 - **Mutashabihat:** een ≈ bij ayat die (bijna) gelijk zijn aan een ayah elders, en een melding als je tijdens het reciteren afdwaalt naar zo'n gelijkende ayah.
 - **Overzicht:** kalender van je oefendagen, voortgang per juz, surah en pagina (sterk, geleerd, zwak) en een prognose wanneer je klaar bent.
