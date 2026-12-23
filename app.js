@@ -2933,7 +2933,7 @@
     const { learned, old } = renderBackup();
     if (learned > 0 && old > 7 && store.get('hifz:remindedOn', '') !== today()) {
       store.set('hifz:remindedOn', today());
-      toast(`Tijd voor een back-up: ${learned} ayat in je schema. Klik rechts onderaan op Downloaden.`, 'warn');
+      toast(`Tijd voor een back-up: ${learned} ayat in je schema. Tik op het tandwiel en dan bij Back-up op Downloaden.`, 'warn');
     }
   }
 
@@ -3091,6 +3091,95 @@
     const l = learnedOf(c);
     return l === 0 ? 'pg-new' : c.weak ? 'pg-weak' : c.strong === c.total ? 'pg-strong' : l === c.total ? 'pg-done' : 'pg-part';
   }
+  /* ---------- Koran: surah, juz of zelf kiezen ---------- */
+  // De lijst wordt één keer opgebouwd en daarna alleen bijgewerkt, zodat zoeken en ingevulde
+  // ayat blijven staan als je voortgang verandert.
+  const K = { rows: [], open: 0, D: null };
+  const plain = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]/g, '');
+  // Verschillende spellingen gelijk maken: bakara/Baqara, noer/Noor, jasien/Yaseen.
+  const spell = t => plain(t).replace(/q/g, 'k').replace(/oe|ou|oo/g, 'u').replace(/ie|ee|ij/g, 'i').replace(/dj/g, 'j').replace(/y/g, 'j').replace(/(.)\1+/g, '$1');
+  function renderKoran(D) {
+    K.D = D;
+    if (S.surah) $('#goOnT').textContent = S.view === 'page' ? `Pagina ${S.pageFrom}${S.pageTo > S.pageFrom ? '–' + S.pageTo : ''}` : rangeName(S.surah.n, S.from, S.to);
+    $('#goOn').hidden = !S.surah;
+    const ul = $('#kList');
+    if (!K.rows.length) {
+      for (const meta of S.list) {
+        const li = document.createElement('li'), b = document.createElement('button');
+        b.type = 'button'; b.className = 'k-row'; b.setAttribute('aria-expanded', 'false');
+        b.innerHTML = '<span class="k-n"></span><span class="k-t"><b></b><small></small></span><span class="k-ar" lang="ar" dir="rtl"></span><span class="k-p"></span>';
+        b.children[0].textContent = meta.n;
+        b.querySelector('b').textContent = meta.en;
+        b.querySelector('small').textContent = `${meta.count} ayat`;
+        b.children[2].textContent = meta.ar.replace(/^\s*س\S*و\S*ر\S*ة\S*\s+/, '');
+        b.onclick = () => openSurah(K.open === meta.n ? 0 : meta.n);
+        li.appendChild(b); ul.appendChild(li);
+        K.rows.push({ meta, li, b, key: spell(meta.en) + ' ' + plain(meta.en) + ' ' + plain(meta.tr) + ' ' + norm(meta.ar) });
+      }
+    }
+    D.surahs.forEach((c, i) => {
+      const r = K.rows[i], l = learnedOf(c), sig = [c.strong, c.busy, c.weak].join();
+      if (r.sig === sig) return;
+      r.sig = sig;
+      r.b.lastChild.textContent = l ? Math.max(1, Math.floor(100 * l / c.total)) + '%' : '';
+      const old = r.b.querySelector('.ov-bar'); if (old) old.remove();
+      if (l) r.b.querySelector('.k-t').appendChild(bar(c));
+    });
+  }
+  function filterKoran() {
+    const raw = $('#kSearch').value.trim(), q = plain(raw), ar = /[\u0600-\u06ff]/.test(raw) ? norm(raw) : '';
+    let n = 0;
+    for (const r of K.rows) {
+      const hit = !raw || (ar ? r.key.includes(ar) : /^\d+$/.test(q) ? String(r.meta.n).startsWith(q) : !!q && (r.key.includes(q) || r.key.includes(spell(raw))));
+      r.li.hidden = !hit; if (hit) n++;
+    }
+    $('#kNone').hidden = n > 0;
+  }
+  // Een surah openklappen: welk stuk, en wat wil je ermee?
+  function openSurah(n) {
+    for (const r of K.rows) if (r.box) { r.box.remove(); r.box = null; r.b.setAttribute('aria-expanded', 'false'); }
+    K.open = n;
+    if (!n) return;
+    const r = K.rows[n - 1], cnt = r.meta.count, P = getProgress();
+    // korte surah: helemaal; lange surah: vanaf de eerste ayah die je nog niet kent
+    let from = 1, to = cnt;
+    if (cnt > 20) {
+      while (from <= cnt && (P.ayat[n + ':' + from] || {}).learned) from++;
+      if (from > cnt) from = 1;
+      to = Math.min(cnt, from + 6);
+    }
+    const box = document.createElement('div');
+    box.className = 'k-box';
+    box.innerHTML = '<div class="k-range"><label>Ayah <input type="number" min="1" inputmode="numeric"></label><label>t/m <input type="number" min="1" inputmode="numeric"></label></div><div class="k-acts"></div>';
+    const [f, t] = box.querySelectorAll('input');
+    f.max = t.max = cnt; f.value = from; t.value = to;
+    const range = () => {
+      const x = clamp(Math.floor(+f.value) || 1, 1, cnt), y = clamp(Math.floor(+t.value) || x, x, cnt);
+      f.value = x; t.value = y;
+      return [x, y];
+    };
+    const load = ([x, y]) => S.view === 'page' && PAGE_STARTS ? loadPages(pageOf(n, x), pageOf(n, y)) : loadRange(n, x, y);
+    const acts = [
+      ['Lezen', x => { setVis('visible'); return load(x); }],
+      ['Luisteren', async x => { setVis('visible'); await load(x); const i = S.ayahs.findIndex(a => a.sn === n && a.num === x[0]); if (i >= 0) startAudio(i); }],
+      ['Leren', x => startGuide(n, x[0], x[1], false)],
+      ['Opzeggen', x => { setVis('hidden'); return load(x); }],
+      ['Overhoren', () => startQuiz(n)],
+      ['Ken ik al', x => markKnown(n, x[0], x[1])]
+    ];
+    for (const [label, fn] of acts) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn'; b.textContent = label;
+      b.onclick = () => fn(range());
+      box.lastChild.appendChild(b);
+    }
+    r.li.appendChild(box); r.box = box;
+    r.b.setAttribute('aria-expanded', 'true');
+  }
+  function showKoranPart(k) {
+    for (const [id, v] of [['#kSurah', 'surah'], ['#kJuz', 'juz'], ['#kZelf', 'zelf']]) $(id).hidden = v !== k;
+    document.querySelectorAll('#kSeg button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.k === k)));
+  }
   function renderQuran(D) {
     const learned = D.st.filter(x => x !== 'new').length, strong = D.st.filter(x => x === 'strong').length;
     const pct = learned / D.total * 100;
@@ -3116,18 +3205,7 @@
       b.onclick = () => { const [sn, a] = JUZ_STARTS[i]; loadRange(sn, a, Math.min(S.list[sn - 1].count, a + 6)); };
       jg.appendChild(b);
     });
-    const sg = $('#surGrid');
-    sg.innerHTML = '';
-    D.surahs.forEach((c, i) => {
-      const meta = S.list[i];
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'pg ' + tileClass(c);
-      b.title = `${meta.n}. ${meta.en}: ${learnedOf(c)}/${c.total} ayat geleerd${c.weak ? `, ${c.weak} zwak` : ''}`;
-      b.textContent = meta.n;
-      b.onclick = () => loadRange(meta.n, 1, Math.min(meta.count, 7));
-      sg.appendChild(b);
-    });
+    renderKoran(D);
   }
   function renderDash(P) {
     if (!$('#streak')) return;
@@ -4179,16 +4257,20 @@
     renderStats();
   }
 
-  // Tabbladen: Vandaag, Reciteer, Kiezen, Dashboard, Instellingen.
+  // Tabbladen: Vandaag, Koran (kies) en Voortgang (dash). De tekst zelf (reciteer) hoort bij Koran;
+  // Instellingen (instel) zit achter het tandwiel.
   const TABS = ['vandaag', 'reciteer', 'kies', 'dash', 'instel'];
-  let stayOnTab = false; // keuzes in het tabblad Kiezen laden de tekst zonder van tabblad te wisselen
+  let stayOnTab = false; // keuzes bij Koran > Zelf kiezen laden de tekst zonder van tabblad te wisselen
+  let beforeGear = 'vandaag';
   function showTab(t) {
     if (!TABS.includes(t)) t = 'reciteer';
     const body = document.body;
     if (!body || !body.dataset) return;
     const changed = body.dataset.tab !== t;
+    if (t === 'instel' && changed) beforeGear = body.dataset.tab;
+    $('#gearBtn').setAttribute('aria-pressed', String(t === 'instel'));
     body.dataset.tab = t;
-    document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
+    document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === (t === 'reciteer' ? 'kies' : t))));
     if (changed && window.scrollTo) window.scrollTo(0, 0);
     if (t === 'reciteer' && S.view === 'page') requestAnimationFrame(fitPage);
   }
@@ -4317,6 +4399,11 @@
     $('#quizSurahBtn').addEventListener('click', () => { if (S.surah) startQuiz(S.surah.n); });
     $('#mutBtn').addEventListener('click', showMutList);
     $('#weakBtn').addEventListener('click', () => startWeakDrill());
+    $('#gearBtn').addEventListener('click', () => showTab(document.body.dataset.tab === 'instel' ? beforeGear : 'instel'));
+    $('#goOn').addEventListener('click', () => showTab('reciteer'));
+    $('#kSearch').addEventListener('input', filterKoran);
+    document.querySelectorAll('#kSeg button').forEach(b => b.addEventListener('click', () => showKoranPart(b.dataset.k)));
+    showKoranPart('surah');
     $('#dayBtn').addEventListener('click', startDay);
     $('#dayPlanBtn').addEventListener('click', openPlanDialog);
     $('#planEdit').addEventListener('click', openPlanDialog);
@@ -4361,11 +4448,11 @@
   async function init() {
     updatePersonalThr();
     wire();
-    if (movedToFc) toast('Herkenning staat nu op het FastConformer-model: dat herkent beter en springt niet vooruit. Het Tarteel-model kun je links bij Herkenning nog kiezen.');
+    if (movedToFc) toast('Herkenning staat nu op het FastConformer-model: dat herkent beter en springt niet vooruit. Het Tarteel-model kun je bij Instellingen nog kiezen.');
     if (!SR) {
       const b = document.createElement('div');
       b.className = 'banner';
-      b.textContent = 'Deze browser kan de spraakdienst van Google niet gebruiken. Open de app in Chrome of Edge, of kies links bij Herkenning het Tarteel-model.';
+      b.textContent = 'Deze browser kan de spraakdienst van Google niet gebruiken. Open de app in Chrome of Edge, of kies bij Instellingen een ander model.';
       b.hidden = isModel();
       document.body.prepend(b);
     }

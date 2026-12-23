@@ -314,7 +314,7 @@ dialog h2 { margin: 0 0 14px; font-size: 20px; }
   body { padding-bottom: calc(176px + env(safe-area-inset-bottom)); }
   body:not([data-tab="reciteer"]) { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
   .top { max-width: 720px; padding: 16px 16px 0; padding-top: calc(16px + env(safe-area-inset-top)); }
-  .brand { justify-content: center; }
+  .top { position: relative; }
   .layout { grid-template-columns: minmax(0, 1fr); max-width: 720px; padding: 12px 16px; gap: 14px; }
   body[data-tab="reciteer"] .layout { max-width: 980px; }
   .layout > .side { display: contents; }
@@ -338,7 +338,7 @@ dialog h2 { margin: 0 0 14px; font-size: 20px; }
   .ov-btn { display: block; margin: 14px 0 0; }
   .prog .goal { margin-top: 4px; }
   .tabbar {
-    display: grid; grid-template-columns: repeat(5, minmax(0, 136px)); justify-content: center; position: fixed; left: 0; right: 0; bottom: 0; z-index: 15;
+    display: grid; grid-template-columns: repeat(3, minmax(0, 160px)); justify-content: center; position: fixed; left: 0; right: 0; bottom: 0; z-index: 15;
     background: var(--surface); border-top: 1px solid var(--line); box-shadow: 0 -6px 24px rgba(0, 0, 0, .07);
     padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
   }
@@ -375,9 +375,7 @@ dialog h2 { margin: 0 0 14px; font-size: 20px; }
   }
   body[data-tab="dash"] .layout { max-width: 1080px; }
   body[data-tab="dash"] .dash-hero, body[data-tab="dash"] .dash-quran, body[data-tab="dash"] .dash-ach { grid-column: 1 / -1; }
-  body[data-tab="dash"] .dash-train { grid-column: 1 / -1; }
   body[data-tab="dash"] .dash-hero { order: 1; }
-  body[data-tab="dash"] .dash-train { order: 2; }
   body[data-tab="dash"] .review { order: 4; }
   body[data-tab="dash"] .words-box { order: 5; }
   body[data-tab="dash"] .dash-quran { order: 6; }
@@ -438,7 +436,7 @@ dialog.ov-dlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 
 .ov-cal i.lv3 { background: color-mix(in srgb, var(--accent) 80%, transparent); }
 .ov-cal i.lv4 { background: var(--accent); }
 .ov-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 3px; }
-.ov-pages .pg, .sur-grid .pg { font-size: 10px; padding: 4px 0; border-radius: 4px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); cursor: pointer; }
+.ov-pages .pg { font-size: 10px; padding: 4px 0; border-radius: 4px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); cursor: pointer; }
 .pg-part, .juz-tile.pg-part { background: color-mix(in srgb, var(--accent) 25%, transparent); color: var(--ink); }
 .pg-done, .juz-tile.pg-done { background: color-mix(in srgb, var(--accent) 55%, transparent); color: var(--ink); }
 .pg-strong, .juz-tile.pg-strong { background: var(--accent); color: var(--accent-ink); }
@@ -540,6 +538,43 @@ dialog.ov-dlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 
 .learn-list li.empty { font-family: inherit; font-size: 13px; color: var(--muted); background: none; }
 #wpBody h4 { margin: 8px 0 2px; font-size: 13px; }
 
+/* Instellingen (tandwiel) */
+.gear { position: absolute; right: 16px; bottom: 0; width: 44px; height: 44px; display: grid; place-items: center; border: 0; border-radius: 12px; background: none; cursor: pointer; color: var(--muted); }
+.gear svg { width: 24px; height: 24px; fill: currentColor; }
+.gear:hover, .gear[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.gear:focus-visible, .k-row:focus-visible, .go-on:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* Koran */
+.side > section.koran > h2 { font-size: 22px; }
+.go-on { width: 100%; display: flex; justify-content: space-between; align-items: center; text-align: left; cursor: pointer; padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--accent); border-radius: 14px; background: var(--accent-soft); }
+.go-on[hidden] { display: none; }
+.go-on > span { display: flex; flex-direction: column; }
+.go-on small { color: var(--muted); font-size: 12px; }
+.go-on svg { width: 24px; height: 24px; fill: var(--accent); flex: none; }
+#kSeg { margin-bottom: 12px; }
+#kSeg button { min-height: 40px; font-size: 13px; }
+.k-search { width: 100%; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); font-size: 16px; }
+.k-search:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+#kSurah .ov-legend { margin: 10px 0 4px; }
+.k-list { list-style: none; margin: 0; padding: 0; }
+.k-list li { border-bottom: 1px solid var(--line); }
+.k-list li:last-child { border-bottom: 0; }
+.k-row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 2px; min-height: 56px; border: 0; background: none; text-align: left; cursor: pointer; border-radius: 8px; }
+.k-row:hover { background: var(--surface-2); }
+.k-n { width: 28px; text-align: center; color: var(--muted); font-size: 13px; flex: none; font-variant-numeric: tabular-nums; }
+.k-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.k-t b { font-weight: 600; }
+.k-t small { color: var(--muted); font-size: 12px; }
+.q-bar, .k-t .ov-bar { background: var(--line); }
+.k-t .ov-bar { height: 5px; margin-top: 5px; max-width: 220px; }
+.k-ar { font-family: "Amiri Quran", "Amiri", serif; font-size: 20px; line-height: 1.5; color: var(--accent); white-space: nowrap; }
+.k-p { width: 42px; text-align: right; font-size: 13px; color: var(--muted); flex: none; }
+.k-box { padding: 4px 2px 16px; }
+.k-range { display: flex; gap: 14px; margin-bottom: 10px; font-size: 13px; color: var(--muted); }
+.k-range input { width: 76px; margin-left: 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); font-size: 16px; }
+.k-acts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.k-acts .btn { padding: 11px 4px; }
+
 /* Weergave (Aa) */
 .mushaf-head { position: relative; }
 .aa-btn { position: absolute; right: 0; top: 0; width: 44px; height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 17px; font-weight: 600; cursor: pointer; }
@@ -607,11 +642,9 @@ dialog.ov-dlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 
 .juz-tile b { font-size: 15px; line-height: 1.1; }
 .juz-tile span { font-size: 10px; color: var(--muted); }
 .juz-tile i { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--accent); }
-.juz-tile:hover, .sur-grid .pg:hover { border-color: var(--accent); }
+.juz-tile:hover { border-color: var(--accent); }
 .juz-tile.pg-strong span, .juz-tile.pg-strong b { color: var(--accent-ink); }
 .juz-tile.pg-strong i { background: var(--accent-ink); opacity: .6; }
-.sur-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); gap: 4px; }
-.sur-grid .pg { padding: 6px 0; font-size: 11px; border-radius: 6px; }
 .ach-count { font-size: 12px; color: var(--muted); font-weight: 600; }
 .ach-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; margin-top: 6px; }
 .ach { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 3px; padding: 10px 6px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); min-width: 0; }
