@@ -1531,6 +1531,7 @@
     render();
   }
   function renderGuide() {
+    updateFocus();
     const el = $('#guide');
     $('#gSkip').textContent = D && D.wait && !G && !T ? 'Volgende' : 'Overslaan';
     if (D && D.cur && !G && !T && !MD) {
@@ -4053,7 +4054,30 @@
   }
 
   /* ---------- Interface ---------- */
+  // Tijdens het reciteren en oefenen: alleen de tekst en de bediening (zie .focus in style.css).
+  function updateFocus() {
+    const body = document.body;
+    if (!body || !body.classList) return;
+    const on = !!(S.listening || D || G || T || MD);
+    if (body.classList.contains('focus') === on) return;
+    body.classList.toggle('focus', on);
+    if (S.view === 'page') requestAnimationFrame(fitPage);
+  }
+  function openView() {
+    const drill = !!(D || G || T || MD);
+    $('#visFld').hidden = drill; $('#visNote').hidden = !drill;
+    $('#sizeFld').hidden = S.view === 'page'; // een mushaf-pagina past zichzelf aan de breedte aan
+    $('#viewDlg').showModal();
+  }
+  const FS_MIN = 0.7, FS_MAX = 1.8;
+  function setSize(v) {
+    settings.fs = clamp(Math.round((+v || 1) * 10) / 10, FS_MIN, FS_MAX);
+    saveSettings();
+    $('#mushaf').style.setProperty('--fs', settings.fs);
+    $('#fsVal').textContent = Math.round(settings.fs * 100) + '%';
+  }
   function updateDock() {
+    updateFocus();
     $('#micBtn').classList.toggle('on', S.listening);
     $('#micBtn').setAttribute('aria-pressed', S.listening);
     $('#micLbl').textContent = S.listening ? 'Ik luister… tik om te stoppen' : 'Tik op de microfoon en reciteer';
@@ -4224,6 +4248,12 @@
     $('#tjChk').checked = !!settings.tj;
     $('#tjChk').addEventListener('change', e => setTajweed(e.target.checked));
     $('#tjInfo').addEventListener('click', showTajweedLegend);
+    setSize(settings.fs);
+    $('#fsMin').addEventListener('click', () => setSize(settings.fs - 0.1));
+    $('#fsPlus').addEventListener('click', () => setSize(settings.fs + 0.1));
+    for (const id of ['#viewBtn', '#viewBtn2']) $(id).addEventListener('click', openView);
+    $('#viewClose').addEventListener('click', () => $('#viewDlg').close());
+    $('#viewDlg').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
     $('#learnShow').addEventListener('click', showLearned);
     $('#loop').checked = !!settings.loop;
     $('#loop').addEventListener('change', e => { settings.loop = e.target.checked; saveSettings(); });

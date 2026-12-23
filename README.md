@@ -7,6 +7,7 @@ Een web-app om de Koran te memoriseren. Je reciteert uit je hoofd terwijl de app
 ## Functies
 
 - **Vandaag:** de app opent met één startknop die je achter elkaar door je dag leidt: herhalen, nieuwe stof en lastige plekken. Stop je halverwege, dan ga je later verder waar je was.
+- **Leeg reciteerscherm:** tijdens het reciteren en oefenen verdwijnen het menu en de uitleg. Met **Aa** kies je of de tekst zichtbaar is, hoe groot hij is, de vertaling en de tajweed-kleuren.
 - **Meeluisteren** met de spraakherkenning van de browser (Chrome of Edge; op Android in Chrome).
 - **Proef: Tarteel-model op je eigen apparaat.** Kies bij Herkenning het Koran-spraakmodel van Tarteel ([whisper-tiny-ar-quran](models/whisper-tiny-ar-quran-v2/README.md), Apache-2.0, ongeveer 65 MB). Het draait in je browser en je stem verlaat je apparaat niet. In plaats van vrij te raden wat je zei, **controleert** het per stukje welke van de verwachte woorden erin zitten (zie hieronder).
 - **Tekst tonen of verbergen:** zichtbaar, alleen het eerste woord, of helemaal verborgen.
@@ -22,8 +23,8 @@ Een web-app om de Koran te memoriseren. Je reciteert uit je hoofd terwijl de app
 - **Zelf corrigeren:** tik tijdens het reciteren op een woord (of daarna via het woordvenster) om het goed of fout te rekenen (met Ongedaan maken); je herhaalschema wordt meteen bijgewerkt. Bij het FastConformer-model leert de app daarvan: tik je "goed" op een rood woord, dan keurt hij die uitspraak (zoals het model hem uitschrijft) voortaan goed; tik je "fout" op een groen woord, dan wordt dat woord daarna strenger beoordeeld. Wat de app leerde, zie en wis je bij Herkenning onder "Bekijken". Bij het Tarteel-model past de app de drempel voorzichtig aan je correcties aan.
 - **Mutashabihat:** een ≈ bij ayat die (bijna) gelijk zijn aan een ayah elders, en een melding als je tijdens het reciteren afdwaalt naar zo'n gelijkende ayah.
 - **Overzicht:** kalender van je oefendagen, voortgang per juz, surah en pagina (sterk, geleerd, zwak) en een prognose wanneer je klaar bent.
-- **Nederlandse vertaling:** kies onder "Vertaling" Siregar, Leemhuis of Keyzer. De betekenis staat onder elke ayah (bij een mushaf-pagina onderaan) en blijft zichtbaar als de tekst verborgen is.
-- **Tajweed-kleuren:** zet ze aan onder Vertaling; "Wat betekenen de kleuren?" legt elke kleur uit (madd, ghunnah, qalqalah, ikhfa', idgham, iqlab, stille letters). Bij verborgen tekst blijven ze verborgen.
+- **Nederlandse vertaling:** tik op **Aa** en kies Siregar, Leemhuis of Keyzer. De betekenis staat onder elke ayah (bij een mushaf-pagina onderaan) en blijft zichtbaar als de tekst verborgen is.
+- **Tajweed-kleuren:** zet ze aan onder **Aa**; "Wat betekenen de kleuren?" legt elke kleur uit (madd, ghunnah, qalqalah, ikhfa', idgham, iqlab, stille letters). Bij verborgen tekst blijven ze verborgen.
 - **Synchroniseren** tussen telefoon en laptop via Supabase: log rechts onder "Synchroniseren" in met e-mail en wachtwoord. Ayat, herhaalschema, Mijn woorden, plan, dagdoel en wat de herkenning leerde blijven gelijk; dagtellingen worden per apparaat bijgehouden en opgeteld. De tabel en beveiliging staan in [supabase/hifz_sync.sql](supabase/hifz_sync.sql).
 - **Dashboard:** streak met een vuurtje dat brandt zodra je vandaag geoefend hebt, een automatisch dagdoel (nieuwe ayat volgens je plan + wat er te herhalen is), de tijd die je in de app besteedt, je voortgang over de hele Koran, per juz en per surah, en 24 prestaties om te behalen.
 - **Overhoren:** de app laat het begin van een ayah horen die je kent (zwakke en te herhalen ayat vaker) en jij reciteert verder tot het eind van de volgende ayah. 5 vragen per ronde; telt mee voor je herhaalschema.

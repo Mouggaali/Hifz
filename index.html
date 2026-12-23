@@ -57,26 +57,7 @@
     </div>
     <button id="quizSurahBtn" class="btn wide quiz-surah" type="button" title="De app geeft het begin van een ayah uit deze surah die je kent; jij reciteert verder">🎙️ Overhoor mij uit deze surah</button>
 
-    <div class="fld">
-      <span>Tekst</span>
-      <div class="seg" id="visSeg" role="radiogroup" aria-label="Zichtbaarheid van de tekst">
-        <button type="button" data-v="visible">Zichtbaar</button>
-        <button type="button" data-v="hints">Eerste woord</button>
-        <button type="button" data-v="hidden">Verborgen</button>
-      </div>
-    </div>
-    <label class="fld"><span>Vertaling</span>
-      <select id="trSel" title="Nederlandse betekenis onder elke ayah (blijft zichtbaar als de tekst verborgen is)">
-        <option value="off">Uit</option>
-        <option value="nl.siregar">Nederlands – Siregar</option>
-        <option value="nl.leemhuis">Nederlands – Leemhuis</option>
-        <option value="nl.keyzer">Nederlands – Keyzer (oud Nederlands)</option>
-      </select>
-    </label>
-    <div class="tj-row">
-      <label class="chk"><input type="checkbox" id="tjChk"> Tajweed-kleuren</label>
-      <button type="button" class="link" id="tjInfo">Wat betekenen de kleuren?</button>
-    </div>
+    <button type="button" class="btn wide" id="viewBtn2">Aa &nbsp;Weergave van de tekst</button>
     </section>
 
     <section data-tab="instel">
@@ -160,6 +141,7 @@
       <div class="bar"><i id="gBar"></i></div>
     </div>
     <div class="mushaf-head">
+      <button type="button" class="aa-btn" id="viewBtn" aria-label="Weergave van de tekst aanpassen" title="Weergave aanpassen">Aa</button>
       <div class="head-title">
         <div class="surah-ar" id="surahAr" lang="ar" dir="rtl"></div>
         <div class="surah-meta" id="surahMeta"></div>
@@ -331,6 +313,36 @@
   <div class="sum-kpis" id="sumKpis"></div>
   <ul class="sum-list" id="sumList"></ul>
   <div class="sum-actions" id="sumActions"></div>
+</dialog>
+
+<dialog id="viewDlg" aria-labelledby="viewT">
+  <h2 id="viewT">Weergave</h2>
+    <div class="fld" id="visFld">
+      <span>Tekst</span>
+      <div class="seg" id="visSeg" role="radiogroup" aria-label="Zichtbaarheid van de tekst">
+        <button type="button" data-v="visible">Zichtbaar</button>
+        <button type="button" data-v="hints">Eerste woord</button>
+        <button type="button" data-v="hidden">Verborgen</button>
+      </div>
+    </div>
+    <p class="note" id="visNote" hidden>Tijdens deze oefening bepaalt de app of de tekst zichtbaar is.</p>
+    <div class="fld" id="sizeFld">
+      <span>Grootte van de tekst</span>
+      <div class="size-row"><button type="button" class="btn" id="fsMin" aria-label="Tekst kleiner">A−</button><span id="fsVal" aria-live="polite">100%</span><button type="button" class="btn" id="fsPlus" aria-label="Tekst groter">A+</button></div>
+    </div>
+    <label class="fld"><span>Vertaling</span>
+      <select id="trSel" title="Nederlandse betekenis onder elke ayah (blijft zichtbaar als de tekst verborgen is)">
+        <option value="off">Uit</option>
+        <option value="nl.siregar">Nederlands – Siregar</option>
+        <option value="nl.leemhuis">Nederlands – Leemhuis</option>
+        <option value="nl.keyzer">Nederlands – Keyzer (oud Nederlands)</option>
+      </select>
+    </label>
+    <div class="tj-row">
+      <label class="chk"><input type="checkbox" id="tjChk"> Tajweed-kleuren</label>
+      <button type="button" class="link" id="tjInfo">Wat betekenen de kleuren?</button>
+    </div>
+  <div class="sum-actions"><button type="button" class="btn primary" id="viewClose">Sluiten</button></div>
 </dialog>
 
 <dialog id="wordsDlg" class="wd-dlg">
