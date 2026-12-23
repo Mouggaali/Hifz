@@ -11,7 +11,7 @@ Een web-app om de Koran te memoriseren. Je reciteert uit je hoofd terwijl de app
 - **Tekst tonen of verbergen:** zichtbaar, alleen het eerste woord, of helemaal verborgen.
 - **Oefenen per mushaf-pagina:** de Madani-mushaf (604 pagina's, 15 regels) met dezelfde regelindeling als op papier, surah-koppen en bismillah, ook als een pagina meerdere surahs bevat. Herhalen in het dagplan gaat dan per pagina. Regelindeling: [quran.com API](https://api.quran.com).
 - **Stap voor stap leren:** luisteren, meelezen, met hints, uit het hoofd, en daarna de ayat aan elkaar.
-- **Herhaalschema:** de app plant zelf wanneer je een ayah herhaalt. Ayat met fouten komen snel terug, foutloze steeds later.
+- **Herhaalschema:** de app plant zelf wanneer je een ayah herhaalt. Foutloze ayat komen steeds later terug. Bij fouten telt welk deel van de ayah misging: een paar missers in een lange ayah verkorten de pauze, en alleen als meer dan een derde misging begin je opnieuw bij 1 dag.
 - **Dagplan:** nieuw leren (een aantal ayat, of ¼, ½ of 1 mushaf-pagina per dag), recent geleerd herhalen en oude stof herhalen.
 - **Audio** van Alafasy, Al-Husary en Al-Minshawi, met herhalen en snelheid.
 - **FastConformer-model (standaard).** Koran-spraakmodel ([fastconformer-quran-ar](models/fastconformer-quran-v2/README.md), CC BY 4.0, ongeveer 100 MB, eenmalig te downloaden). Het schrijft uit wat je zegt, ook bij gewone stemmen, en koppelt elk stukje geluid aan een moment. Daardoor vult het geen woorden aan die je niet zei. Het hoort telkens de hele zin sinds je laatste lange pauze. Met WebGPU rekent het op de grafische kaart: ongeveer 0,5 s voor een ayah van 6 s op een computer.

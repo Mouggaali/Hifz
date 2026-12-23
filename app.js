@@ -771,7 +771,8 @@
     r.c++; r.e += err; r.le = err + hints; r.l = day;
     if (hidden && perfect) r.m = 1; else if (!perfect) r.m = 0;
     // Alleen opzeggen uit het hoofd telt mee voor het herhaalschema.
-    if (hidden) srsUpdate(r, err, hints);
+    // Voorgezegde woorden (overhoren) tellen niet mee in de lengte.
+    if (hidden) srsUpdate(r, err, hints, st.filter(s => s !== 'prompt').length);
     P.ayat[key] = r;
     const d = P.days[day] || { a: 0, w: 0, e: 0 };
     d.a++; d.w += st.length; d.e += err;
@@ -934,18 +935,35 @@
   }
 
   /* ---------- Herhaalschema (spaced repetition) ---------- */
-  // Per ayah: learned, int (dagen tot volgende herhaling), ease (groeifactor), due (datum), lr (laatst herhaald).
+  // Per ayah: learned, int (dagen tot volgende herhaling), ease (groeifactor), due (datum), lr (laatst herhaald), di (pauze waarmee die dag begon).
   const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return dkey(d); };
-  function srsUpdate(r, err, hints) {
+  // Hoe ging het, gemeten naar de lengte van de ayah? 4 = foutloos, 3 = bijna (1 misser, of hooguit 5%
+  // van de woorden), 2 = matig (tot 15%), 1 = zwak (tot 35%), 0 = kwijt. Zonder lengte (Mijn woorden)
+  // is het alles of niets.
+  function srsGrade(miss, words) {
+    if (!miss) return 4;
+    if (miss <= 1) return 3;
+    const part = words ? miss / words : 1;
+    return part <= 0.05 ? 3 : part <= 0.15 ? 2 : part <= 0.35 ? 1 : 0;
+  }
+  function srsUpdate(r, err, hints, words) {
     const t = today();
-    const q = err + hints === 0 ? 2 : err + hints <= 1 ? 1 : 0; // 2 = foutloos, 1 = bijna, 0 = moeilijk
+    const q = srsGrade(err + hints, words);
     if (!r.learned) {
-      Object.assign(r, { learned: 1, since: t, int: 1, ease: q === 0 ? 2.1 : 2.3, lr: t, due: addDays(1) });
+      Object.assign(r, { learned: 1, since: t, int: 1, ease: q <= 1 ? 2.1 : 2.3, lr: t, due: addDays(1) });
       return;
     }
-    if (q === 0) { r.int = 1; r.ease = Math.max(1.3, r.ease - 0.2); }
-    else if (r.lr !== t) { // vaker op dezelfde dag herhalen verlengt de pauze niet nog eens
-      if (q === 2) { r.int = Math.max(r.int + 1, Math.round(r.int * r.ease)); r.ease = Math.min(3, r.ease + 0.05); }
+    const again = r.lr === t; // vaker op dezelfde dag herhalen verlengt de pauze niet nog eens
+    if (q <= 2) {
+      // Terugzetten vanaf de pauze waarmee de dag begon: twee keer matig op één dag telt niet dubbel.
+      const base = again && r.di ? r.di : r.int;
+      const next = Math.max(1, Math.round(base * [0, 0.25, 0.5][q]));
+      if (!again || next < r.int) r.ease = Math.max(1.3, r.ease - (q === 2 ? 0.15 : 0.2));
+      if (!again) r.di = r.int;
+      r.int = Math.min(r.int, next);
+    } else if (!again) {
+      r.di = r.int;
+      if (q === 4) { r.int = Math.max(r.int + 1, Math.round(r.int * r.ease)); r.ease = Math.min(3, r.ease + 0.05); }
       else { r.int = Math.max(1, Math.round(r.int * 1.2)); r.ease = Math.max(1.3, r.ease - 0.15); }
     }
     r.int = Math.min(r.int, 180);
@@ -2042,7 +2060,7 @@
     if (!r || typeof r !== 'object' || typeof r.loc !== 'string' || !/^\d{1,3}:\d{1,3}:\d{1,3}$/.test(r.loc)) return null;
     const o = { loc: r.loc };
     for (const k of ['f', 'tl', 'en', 'lem', 'root']) if (typeof r[k] === 'string') o[k] = r[k].slice(0, 200);
-    for (const k of ['int', 'ease', 'learned', 'at']) if (Number.isFinite(r[k])) o[k] = r[k];
+    for (const k of ['int', 'di', 'ease', 'learned', 'at']) if (Number.isFinite(r[k])) o[k] = r[k];
     for (const k of ['lr', 'due', 'since', 'added']) if (isDay(r[k])) o[k] = r[k];
     return o;
   }
@@ -2261,7 +2279,7 @@
   function cleanRecord(r) {
     if (!r || typeof r !== 'object') return null;
     const o = {};
-    for (const k of ['c', 'e', 'le', 'm', 'int', 'ease', 'learned']) if (Number.isFinite(r[k])) o[k] = r[k];
+    for (const k of ['c', 'e', 'le', 'm', 'int', 'di', 'ease', 'learned']) if (Number.isFinite(r[k])) o[k] = r[k];
     for (const k of ['l', 'lr', 'due', 'since']) if (isDay(r[k])) o[k] = r[k];
     return o;
   }
