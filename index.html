@@ -135,6 +135,13 @@
       </select>
     </label>
     <label class="fld" id="goalFld"><span>Aantal ayat per dag</span><input type="number" id="goal" min="1" max="1000" value="10"></label>
+    <label class="fld"><span>Hoogstens herhalen per dag</span>
+      <select id="maxRev">
+        <option value="10">10 ayat</option><option value="20">20 ayat</option><option value="30">30 ayat</option>
+        <option value="50">50 ayat</option><option value="100">100 ayat</option><option value="0">Geen maximum</option>
+      </select>
+    </label>
+    <p class="note">Staat er meer open, dan kiest de app de zwakste ayat eerst en wacht nieuwe stof tot je bij bent.</p>
     </section>
   </aside>
 
@@ -217,6 +224,7 @@
     </section>
     <section class="plan" data-tab="dash">
       <div class="plan-h"><h2>Vandaag</h2><span class="plan-links"><button type="button" class="link" id="overviewBtn">Overzicht</button><button type="button" class="link" id="planEdit">Plan aanpassen</button></span></div>
+      <div id="backlog" class="backlog" hidden></div>
       <h4>Nieuw leren</h4>
       <div id="planNew"></div>
       <h4>Recent geleerd herhalen</h4>

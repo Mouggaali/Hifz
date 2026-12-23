@@ -383,7 +383,7 @@
 
   /* ---------- Toestand ---------- */
   const settings = Object.assign(
-    { surah: 1, from: 1, to: 7, vis: 'visible', reciter: 'ar.alafasy', repeat: '1', speed: '1', loop: false, lang: 'ar-SA', goal: 10, engine: 'fc', fcMigrated: true },
+    { surah: 1, from: 1, to: 7, vis: 'visible', reciter: 'ar.alafasy', repeat: '1', speed: '1', loop: false, lang: 'ar-SA', goal: 10, maxRev: 30, engine: 'fc', fcMigrated: true },
     store.get('hifz:settings', {})
   );
   if (settings.engine === 'tarteel-base') settings.engine = 'tarteel';
@@ -981,6 +981,7 @@
       Object.assign(r, { learned: 1, since: t, int: 1, ease: q <= 1 ? 2.1 : 2.3, lr: t, due: addDays(1) });
       return;
     }
+    if (r.lr !== t) r.od = r.due && r.due <= t ? 1 : 0; // stond vandaag op het programma (voor het dagmaximum)
     const again = r.lr === t; // vaker op dezelfde dag herhalen verlengt de pauze niet nog eens
     if (q <= 2) {
       // Terugzetten vanaf de pauze waarmee de dag begon: twee keer matig op één dag telt niet dubbel.
@@ -1015,12 +1016,40 @@
     toast(added ? `${added} ${added === 1 ? 'ayah' : 'ayat'} toegevoegd aan je herhaalschema` : 'Deze ayat staan al in je herhaalschema');
   }
 
-  // Ayat die vandaag herhaald moeten worden, samengevoegd tot aaneengesloten stukken.
-  function dueRuns() {
-    const P = getProgress(), t = today(), due = [];
+  // Wat staat er open, en wat daarvan doe je vandaag? Is het meer dan je maximum per dag, dan eerst de
+  // zwakste ayat, en daarna de ayat die het langst over tijd zijn vergeleken met hun pauze.
+  const daysLate = due => Math.max(0, Math.round((new Date(today() + 'T12:00') - new Date(due + 'T12:00')) / 864e5));
+  function reviewToday() {
+    const P = getProgress(), t = today(), open = [];
+    let done = 0;
     for (const [k, r] of Object.entries(P.ayat)) {
-      if (r.learned && r.due <= t) { const [s, a] = k.split(':').map(Number); due.push({ s, a, kind: r.int < 7 ? 'sabqi' : 'manzil' }); }
+      if (!r.learned) continue;
+      if (r.due <= t) {
+        const [s, a] = k.split(':').map(Number);
+        open.push({ s, a, kind: r.int < 7 ? 'sabqi' : 'manzil', weak: strength(r) === 'weak' ? 1 : 0, late: (daysLate(r.due) + 1) / Math.max(1, r.int || 1) });
+      } else if (r.lr === t && r.od) done++;
     }
+    const max = +settings.maxRev || 0; // 0 = geen maximum
+    const extra = settings.revExtra && settings.revExtra.day === t ? settings.revExtra.n : 0;
+    const left = max ? Math.max(0, max + extra - done) : Infinity;
+    const behind = max > 0 && open.length > 0 && open.length + done > max;
+    let pick = open;
+    if (open.length > left) {
+      open.sort((x, y) => y.weak - x.weak || y.late - x.late || x.s - y.s || x.a - y.a);
+      if (S.view === 'page' && PAGE_STARTS) {
+        // per pagina oefenen: hele pagina's kiezen, anders krijg je veel pagina's voor één ayah
+        const pages = new Map();
+        for (const d of open) { const pg = pageOf(d.s, d.a); if (!pages.has(pg)) pages.set(pg, []); pages.get(pg).push(d); }
+        pick = [];
+        for (const list of pages.values()) { if (pick.length >= left) break; pick.push(...list); }
+      } else pick = open.slice(0, left);
+    }
+    return { pick, open: open.length, done, max, behind };
+  }
+  // Ayat die vandaag herhaald moeten worden, samengevoegd tot aaneengesloten stukken.
+  const MAX_REV = [0, 10, 20, 30, 50, 100];
+  function dueRuns() {
+    const due = reviewToday().pick.slice();
     due.sort((x, y) => x.s - y.s || x.a - y.a);
     const runs = [];
     for (const d of due) {
@@ -1101,9 +1130,43 @@
     return b;
   }
 
+  const PAUSE = 'Even pauze: eerst je achterstand · toch leren';
+  // Uitleg boven het dagplan als er meer openstaat dan je maximum per dag.
+  function renderBacklog(R) {
+    const box = $('#backlog');
+    box.hidden = !R.behind;
+    box.innerHTML = '';
+    if (!R.behind) return;
+    const p = document.createElement('p'), n = R.pick.length, rest = R.open - n;
+    const days = Math.ceil(rest / R.max);
+    p.textContent = n
+      ? `Er staan ${R.open} ayat open. Vandaag ${n === 1 ? 'doe je er nog 1' : `doe je er nog ${n}`}, de zwakste eerst.${rest ? ` De rest verdeelt de app over ongeveer ${days} ${days === 1 ? 'dag' : 'dagen'}.` : ''}`
+      : `Klaar voor vandaag ✓ De andere ${R.open} ayat verdeelt de app over ongeveer ${days} ${days === 1 ? 'dag' : 'dagen'}.`;
+    box.appendChild(p);
+    if (!n) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn sm';
+      b.textContent = `Nog ${Math.min(R.max, R.open)} herhalen`;
+      b.onclick = () => {
+        const e = settings.revExtra, t = today();
+        settings.revExtra = { day: t, n: (e && e.day === t ? e.n : 0) + R.max };
+        saveSettings(); renderPlan();
+      };
+      box.appendChild(b);
+    }
+  }
+  function setMaxRev(v) {
+    settings.maxRev = MAX_REV.includes(+v) ? +v : 30;
+    settings.maxRevAt = Date.now();
+    delete settings.revExtra;
+    $('#maxRev').value = String(settings.maxRev);
+    saveSettings(); renderStats();
+  }
+
   function renderPlan() {
     if (!S.list.length) return;
-    const P = getProgress();
+    const P = getProgress(), R = reviewToday();
+    renderBacklog(R);
     const t = P.days[today()] || {};
     // Nieuw
     const box = $('#planNew');
@@ -1115,7 +1178,7 @@
     } else if (pp.unit === 'page' && !pp.done) {
       const doneToday = (t.np || 0) >= 1;
       box.appendChild(planButton(planPageLabel(pp),
-        doneToday ? 'Klaar voor vandaag ✓ · toch verder' : 'nieuw stuk · stap voor stap leren',
+        doneToday ? 'Klaar voor vandaag ✓ · toch verder' : R.behind ? PAUSE : 'nieuw stuk · stap voor stap leren',
         async () => {
           let keys = [];
           try { keys = await portionKeys(pp.page, pp.part || 0, pp.parts); }
@@ -1123,16 +1186,16 @@
           if (!keys.length) { advancePlan(null); renderPlan(); return; } // leeg deel (lange ayah): door naar het volgende
           startGuideKeys(keys, true, { page: pp.page });
         }));
-      if (doneToday) box.firstChild.classList.add('done');
+      if (doneToday || R.behind) box.firstChild.classList.add('done');
     } else if (!nr) {
       box.innerHTML = '<p class="note">Je plan is helemaal af. Mashallah!</p>';
     } else {
       const doneToday = (t.n || 0) >= settings.plan.perDay;
       const cnt = nr.to - nr.from + 1;
       box.appendChild(planButton(rangeName(nr.s, nr.from, nr.to),
-        doneToday ? `Klaar voor vandaag ✓ · toch verder` : `${cnt} nieuwe ayat · stap voor stap leren`,
+        doneToday ? `Klaar voor vandaag ✓ · toch verder` : R.behind ? PAUSE : `${cnt} nieuwe ayat · stap voor stap leren`,
         () => startGuideKeys(rangeKeys(nr.s, nr.from, nr.to), true)));
-      if (doneToday) box.firstChild.classList.add('done');
+      if (doneToday || R.behind) box.firstChild.classList.add('done');
     }
     // Herhalen
     const runs = dueRuns();
@@ -1140,7 +1203,7 @@
       const ul = $(kind === 'sabqi' ? '#planSabqi' : '#planManzil');
       ul.innerHTML = '';
       const list = runs.filter(r => r.kind === kind);
-      if (!list.length) { ul.innerHTML = '<li class="empty">Niets te herhalen ✓</li>'; continue; }
+      if (!list.length) { ul.innerHTML = `<li class="empty">${R.behind ? 'Vandaag niets meer ✓' : 'Niets te herhalen ✓'}</li>`; continue; }
       // Bij oefenen per pagina: herhalen per mushaf-pagina in plaats van per reeks ayat.
       if (S.view === 'page' && PAGE_STARTS) {
         const pages = new Map();
@@ -2379,7 +2442,7 @@
   function cleanRecord(r) {
     if (!r || typeof r !== 'object') return null;
     const o = {};
-    for (const k of ['c', 'e', 'le', 'm', 'n', 'wa', 'int', 'di', 'ease', 'learned']) if (Number.isFinite(r[k])) o[k] = r[k];
+    for (const k of ['c', 'e', 'le', 'm', 'n', 'wa', 'od', 'int', 'di', 'ease', 'learned']) if (Number.isFinite(r[k])) o[k] = r[k];
     if (r.ww && typeof r.ww === 'object') {
       const ww = {};
       for (const [k, v] of Object.entries(r.ww)) if (/^\d{1,3}$/.test(k) && Number.isInteger(v) && v > 0) ww[k] = Math.min(4, v);
@@ -2461,6 +2524,7 @@
     // Plan uit de back-up overnemen als hier nog geen plan is (bijv. op een nieuwe computer).
     if (!settings.plan && validPlan(s.plan)) settings.plan = { surah: s.plan.surah, ayah: s.plan.ayah, perDay: s.plan.perDay, dir: s.plan.dir === 'down' ? 'down' : 'up', done: !!s.plan.done };
     if (Number.isFinite(s.goal) && s.goal >= 1 && s.goal <= 1000) settings.goal = s.goal;
+    if (MAX_REV.includes(s.maxRev)) { settings.maxRev = s.maxRev; $('#maxRev').value = String(s.maxRev); }
     mergeLearn(s);
     renderLearn();
     saveSettings();
@@ -2536,12 +2600,13 @@
     const s = remote.settings && typeof remote.settings === 'object' ? remote.settings : {};
     if (Number.isFinite(s.planAt) && s.planAt > (settings.planAt || 0) && validPlanAny(s.plan)) { settings.plan = cleanPlan(s.plan); settings.planAt = s.planAt; }
     if (Number.isFinite(s.goalAt) && s.goalAt > (settings.goalAt || 0) && Number.isFinite(s.goal) && s.goal >= 1 && s.goal <= 1000) { settings.goal = s.goal; settings.goalAt = s.goalAt; }
+    if (Number.isFinite(s.maxRevAt) && s.maxRevAt > (settings.maxRevAt || 0) && MAX_REV.includes(s.maxRev)) { settings.maxRev = s.maxRev; settings.maxRevAt = s.maxRevAt; }
     mergeLearn(s);
     saveSettings();
     SB.applying = false;
     return {
       v: 1, ayat: P.ayat, words: P.words || {}, wordsDel: P.wordsDel || {}, ach: P.ach || {}, quiz: P.quiz || {}, mut: P.mut || {}, daysBy,
-      settings: { plan: settings.plan || null, planAt: settings.planAt || 0, goal: settings.goal, goalAt: settings.goalAt || 0, fcAlias: settings.fcAlias || [], fcStrict: settings.fcStrict || [] }
+      settings: { plan: settings.plan || null, planAt: settings.planAt || 0, goal: settings.goal, goalAt: settings.goalAt || 0, maxRev: settings.maxRev, maxRevAt: settings.maxRevAt || 0, fcAlias: settings.fcAlias || [], fcStrict: settings.fcStrict || [] }
     };
   }
   function validPlanAny(p) {
@@ -2609,6 +2674,7 @@
       store.set('hifz:lastSync', Date.now());
       SB.busy = false;
       renderSync(); renderStats(); renderLearn();
+      $('#maxRev').value = String(settings.maxRev);
       $('#goal').value = settings.goal;
       if (!quiet) toast('Gesynchroniseerd ✓');
       return true;
@@ -2725,11 +2791,14 @@
   function goalParts() {
     const P = getProgress(), t = P.days[today()] || {}, td = today();
     // te herhalen: nog open, plus wat je vandaag al herhaald hebt (anders krimpt het doel tijdens het herhalen)
+    // Nooit meer dan je maximum per dag; bij achterstand telt nieuwe stof even niet mee.
     let due = 0;
     for (const r of Object.values(P.ayat)) if (r.learned && (r.due <= td || (r.lr === td && r.since !== td))) due++;
+    const R = reviewToday();
+    if (R.max) due = Math.min(due, R.max);
     let nw = 0;
     const p = settings.plan;
-    if (p && !p.done) {
+    if (p && !p.done && !R.behind) {
       if (p.unit === 'page') nw = (t.np || 0) >= 1 ? 0 : Math.ceil(ayatOnPage(p.page) / (p.parts || 1));
       else { const nr = newRange(); nw = nr ? Math.max(0, nr.to - nr.from + 1 - (t.n || 0)) : 0; }
     }
@@ -2739,9 +2808,9 @@
     if (settings.goalMode === 'vast') return { g: Math.max(1, +settings.goal || 10), auto: false };
     if (S.list.length !== 114) return { g: 0, auto: true, wait: true };
     const td = today(), ag = settings.autoGoal;
-    if (!ag || ag.day !== td || ag.planAt !== (settings.planAt || 0)) {
+    if (!ag || ag.day !== td || ag.planAt !== (settings.planAt || 0) || ag.mx !== settings.maxRev) {
       const { nw, due } = goalParts();
-      settings.autoGoal = { day: td, planAt: settings.planAt || 0, g: nw + due, nw, due };
+      settings.autoGoal = { day: td, planAt: settings.planAt || 0, mx: settings.maxRev, g: nw + due, nw, due };
       saveSettings();
     }
     const a = settings.autoGoal;
@@ -3988,6 +4057,8 @@
     $('#loop').addEventListener('change', e => { settings.loop = e.target.checked; saveSettings(); });
     $('#goal').value = settings.goal;
     $('#goal').addEventListener('change', e => { settings.goal = clamp(+e.target.value || 10, 1, 1000); settings.goalAt = Date.now(); e.target.value = settings.goal; saveSettings(); renderStats(); });
+    $('#maxRev').value = String(settings.maxRev);
+    $('#maxRev').addEventListener('change', e => setMaxRev(e.target.value));
     $('#goalMode').value = settings.goalMode === 'vast' ? 'vast' : 'auto';
     $('#goalFld').hidden = settings.goalMode !== 'vast';
     $('#goalMode').addEventListener('change', e => { settings.goalMode = e.target.value === 'vast' ? 'vast' : 'auto'; settings.goalAt = Date.now(); $('#goalFld').hidden = settings.goalMode !== 'vast'; saveSettings(); renderStats(); });
@@ -4115,7 +4186,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { weakSpots, startWeakDrill, strength, say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, renderStats, startQuiz, quizState: () => T, mutState: () => MD, pickQuiz, mutPairs, lcsMask, showMutList, showMutPair, startMutDrill, dailyGoal, achStats, bestStreak, flushTime, time: TIME, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { reviewToday, setMaxRev, weakSpots, startWeakDrill, strength, say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, renderStats, startQuiz, quizState: () => T, mutState: () => MD, pickQuiz, mutPairs, lcsMask, showMutList, showMutPair, startMutDrill, dailyGoal, achStats, bestStreak, flushTime, time: TIME, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).
