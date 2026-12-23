@@ -25,6 +25,7 @@ Een web-app om de Koran te memoriseren. Je reciteert uit je hoofd terwijl de app
 - **Synchroniseren** tussen telefoon en laptop via Supabase: log rechts onder "Synchroniseren" in met e-mail en wachtwoord. Ayat, herhaalschema, Mijn woorden, plan, dagdoel en wat de herkenning leerde blijven gelijk; dagtellingen worden per apparaat bijgehouden en opgeteld. De tabel en beveiliging staan in [supabase/hifz_sync.sql](supabase/hifz_sync.sql).
 - **Dashboard:** streak met een vuurtje dat brandt zodra je vandaag geoefend hebt, een automatisch dagdoel (nieuwe ayat volgens je plan + wat er te herhalen is), de tijd die je in de app besteedt, je voortgang over de hele Koran, per juz en per surah, en 24 prestaties om te behalen.
 - **Overhoren:** de app laat het begin van een ayah horen die je kent (zwakke en te herhalen ayat vaker) en jij reciteert verder tot het eind van de volgende ayah. 5 vragen per ronde; telt mee voor je herhaalschema.
+- **Lastige plekken:** de app onthoudt bij welke woorden je haperde (fout, hint of gespiekt met verborgen tekst). Ze krijgen een rode streep in de tekst, en met "Lastige plekken" oefen je alleen het stukje eromheen. Zeg je een woord een paar keer goed, dan verdwijnt de streep.
 - **Gelijkende ayat oefenen:** paren mutashabihat uit wat je kent, met de verschillende woorden geel gemarkeerd. Bij het oefenen zie je de ayah ervoor en reciteer je de juiste variant uit je hoofd.
 - **Back-up** van je voortgang als bestand, om veilig te bewaren of over te zetten naar een ander apparaat.
 

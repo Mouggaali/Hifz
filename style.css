@@ -583,6 +583,8 @@ dialog.ov-dlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 
 .w.prompt { color: var(--accent); background: var(--accent-soft); }
 .w.diff { text-decoration: underline dotted var(--hint); text-decoration-thickness: 2px; text-underline-offset: .35em; }
 .w.hid.diff { text-decoration: none; }
+.w.weakw { text-decoration: underline solid var(--err); text-decoration-thickness: 2px; text-underline-offset: .35em; }
+.dot.weakw { height: 3px; border-radius: 2px; background: var(--err); }
 .quiz-surah { margin: -4px 0 14px; font-size: 13px; }
 .train-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .train-btn {
@@ -591,6 +593,7 @@ dialog.ov-dlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 
   border: 1px solid var(--line); background: var(--surface-2); color: var(--ink);
   transition: border-color .15s, transform .15s;
 }
+.train-btn.wide { grid-column: 1 / -1; min-height: 0; }
 .train-btn:hover { border-color: var(--accent); transform: translateY(-1px); }
 .train-btn:first-child { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .train-btn:first-child .tb-s { color: var(--accent-ink); opacity: .85; }

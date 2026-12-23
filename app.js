@@ -560,7 +560,8 @@
     S.status = S.words.map(() => 'pending');
     S.wordScore = [];
     S.heardAt = [];
-    S.p = 0; S.mism = 0; S.finished = false;
+    S.p = 0; S.mism = 0; S.finished = false; S.stopAt = 0;
+    refreshWeak();
     if (typeof M !== 'undefined') M.utt = null;
     render();
     if (pageView) fitPage();
@@ -605,6 +606,7 @@
       if (hidden) cls += ' hid';
       if (i === p && !S.finished) cls += ' cur';
       if (w.diff && !hidden) cls += ' diff';
+      if (w.weak && !hidden) cls += ' weakw';
       w.el.className = cls;
     }
     if (S.listening && p !== lastScrolled && S.words[p]) {
@@ -730,7 +732,7 @@
   }
   function afterProgress() {
     S.ayahs.forEach((a, ai) => { if (!a.done && S.p >= a.end) { a.done = true; recordAyah(ai); } });
-    if (S.p >= S.words.length && S.words.length) finish();
+    if (S.words.length && S.p >= (S.stopAt || S.words.length)) finish();
   }
 
   function hint() {
@@ -744,6 +746,7 @@
     if (!a) return;
     for (let i = a.start; i < S.words.length; i++) S.status[i] = 'pending';
     for (let j = ai; j < S.ayahs.length; j++) { S.ayahs[j].done = false; S.ayahs[j].peeks = 0; }
+    for (let i = a.start; i < S.words.length; i++) S.words[i].peeked = false;
     S.p = a.start; S.mism = 0; S.finished = false;
     if (S.heardAt) S.heardAt.length = Math.min(S.heardAt.length, a.start);
     M.utt = null;
@@ -772,7 +775,8 @@
     if (hidden && perfect) r.m = 1; else if (!perfect) r.m = 0;
     // Alleen opzeggen uit het hoofd telt mee voor het herhaalschema.
     // Voorgezegde woorden (overhoren) tellen niet mee in de lengte.
-    if (hidden) srsUpdate(r, err, hints, st.filter(s => s !== 'prompt').length);
+    r.n = st.filter(s => s !== 'prompt').length;
+    if (hidden) { srsUpdate(r, err, hints, r.n); markWeak(r, a, a.start, a.end); }
     P.ayat[key] = r;
     const d = P.days[day] || { a: 0, w: 0, e: 0 };
     d.a++; d.w += st.length; d.e += err;
@@ -780,6 +784,25 @@
     a.snap = { key, prev, day, hidden, w: st.length, e: err };
     a.result = { err, hints };
     return { err, hints, perfect };
+  }
+  // Zwakke woorden: r.ww = { plaats van het woord in de ayah: teller }, r.wa = wanneer bijgewerkt.
+  // Fout, hint of gespiekt: +2 (hooguit 4); goed uit het hoofd: -1. Bij 0 is het woord niet meer zwak.
+  function markWeak(r, a, from, to) {
+    const ww = { ...(r.ww || {}) };
+    for (let i = from; i < to; i++) {
+      const s = S.status[i], k = i - a.start;
+      if (s === 'err' || s === 'hint' || (s === 'ok' && S.words[i].peeked)) ww[k] = Math.min(4, (ww[k] || 0) + 2);
+      else if (s === 'ok' && ww[k] && --ww[k] <= 0) delete ww[k];
+    }
+    if (Object.keys(ww).length) r.ww = ww; else delete r.ww;
+    r.wa = Date.now();
+  }
+  function refreshWeak() {
+    const P = getProgress();
+    for (const a of S.ayahs) {
+      const ww = (P.ayat[a.sn + ':' + a.num] || {}).ww || {};
+      for (let i = a.start; i < a.end; i++) S.words[i].weak = !!ww[i - a.start];
+    }
   }
   function undoRecord(a, P) {
     const sn = a.snap;
@@ -791,9 +814,13 @@
   }
   function recordAyah(ai) {
     const a = S.ayahs[ai];
+    // Een ayah die helemaal is voorgezegd heb je niet zelf opgezegd; en bij lastige plekken zeg je
+    // maar een stukje op. Dat telt niet als herhaling van de ayah.
+    if ((T && T.weak) || S.status.slice(a.start, a.end).every(s => s === 'prompt')) return;
     const P = getProgress();
     const { err, hints, perfect } = commitRecord(a, P, effVis() === 'hidden', today());
     store.set('hifz:progress', P);
+    refreshWeak();
     renderStats();
     if (G || T || MD) return; // de leermodus, toets en mutashabihat-oefening geven zelf feedback
     if (perfect) toast(`Ayah ${a.num} foutloos ✓`);
@@ -813,6 +840,7 @@
       undoRecord(a, P);
       commitRecord(a, P, hidden, day);
       store.set('hifz:progress', P);
+      refreshWeak();
     }
     // Tarteel-model: leren van correcties (drempel voorzichtig persoonlijk maken)
     let learned = null;
@@ -1187,7 +1215,7 @@
 
   /* ---------- Leermodus: stap voor stap ---------- */
   let G = null; // { keys, steps, i, tries, isPlan, plan }
-  let T = null;  // overhoren: { qs, i, res, surah }
+  let T = null;  // overhoren: { qs, i, res, surah }; lastige plekken: ook weak: true, en per vraag from/to
   let MD = null; // gelijkende ayat oefenen: { pair, list, steps, i, res }
   function buildSteps(keys) {
     const multi = new Set(keys.map(k => k[0])).size > 1;
@@ -1291,9 +1319,11 @@
       el.hidden = false;
       if (T) {
         const q = T.qs[T.i];
-        $('#gStep').textContent = `Overhoren · vraag ${T.i + 1} van ${T.qs.length}`;
+        $('#gStep').textContent = `${T.weak ? 'Lastige plekken' : 'Overhoren'} · vraag ${T.i + 1} van ${T.qs.length}`;
         $('#gTitle').textContent = `${surahEn(q.s)} ${q.s}:${q.a}`;
-        $('#gHint').textContent = 'Luister naar het begin en reciteer verder uit je hoofd, tot het einde van de volgende ayah.';
+        $('#gHint').textContent = !T.weak ? 'Luister naar het begin en reciteer verder uit je hoofd, tot het einde van de volgende ayah.'
+          : q.a === 1 && q.from < 3 ? 'Begin bij het begin van de surah. De app stopt vanzelf na de lastige plek.'
+          : 'Luister naar de woorden ervoor en reciteer verder. De app stopt vanzelf na de lastige plek.';
         $('#gBar').style.width = (100 * T.i / T.qs.length) + '%';
       } else {
         const st = MD.steps[MD.i];
@@ -1443,7 +1473,7 @@
   function stopDrills() {
     if (!T && !MD) return;
     T = null; MD = null;
-    S.visOverride = null;
+    S.visOverride = null; S.stopAt = 0;
     for (const w of S.words) w.diff = false;
     renderGuide();
     render();
@@ -1510,6 +1540,7 @@
   async function runQuizStep() {
     const t = T;
     if (!t) return;
+    if (t.weak) { runWeakStep(t); return; }
     const idx = t.i, q = t.qs[idx], meta = S.list[q.s - 1];
     const keys = [[q.s, q.a]];
     if (q.a < meta.count) keys.push([q.s, q.a + 1]);
@@ -1534,6 +1565,7 @@
     const q = t.qs[t.i], { err, hints } = errHints();
     const r = { s: q.s, a: q.a, err, hints, skipped: !!skipped };
     t.res.push(r);
+    if (t.weak && !skipped) saveWeakStep(q);
     if (!skipped) toast(!err && !hints ? 'Foutloos! ✓' : resultText(r), err + hints ? 'warn' : '');
     const idx = t.i;
     setTimeout(() => {
@@ -1544,6 +1576,7 @@
   }
   function quizDone() {
     const t = T;
+    if (t.weak) { weakDone(); return; }
     stopDrills();
     const done = t.res.filter(r => !r.skipped), perfect = done.filter(r => !r.err && !r.hints).length;
     const P = getProgress();
@@ -1555,6 +1588,73 @@
       [[done.length ? Math.round(100 * perfect / done.length) + '%' : '–', 'foutloos'], [perfect, 'goed'], [done.length - perfect, 'met fouten']],
       t.res.map(r => ({ l: `${surahEn(r.s)} ${r.s}:${r.a}`, cls: r.skipped ? '' : !r.err && !r.hints ? 'good' : 'bad', v: resultText(r) })),
       [{ label: 'Sluiten', fn: () => {} }, { label: 'Nog een ronde', primary: true, fn: () => startQuiz(t.surah) }]);
+  }
+
+  /* ---------- Lastige plekken ---------- */
+  // Zwakke woorden die dicht bij elkaar staan, vormen samen één plek.
+  function weakSpots() {
+    const out = [];
+    for (const [k, r] of Object.entries(getProgress().ayat)) {
+      if (!r.ww) continue;
+      const [s, a] = k.split(':').map(Number);
+      let cur = null;
+      for (const i of Object.keys(r.ww).map(Number).sort((x, y) => x - y)) {
+        if (cur && i - cur.to <= 2 && i - cur.from < 8) { cur.to = i; cur.w = Math.max(cur.w, r.ww[i]); }
+        else out.push(cur = { s, a, from: i, to: i, w: r.ww[i] });
+      }
+    }
+    return out;
+  }
+  function startWeakDrill() {
+    if (S.list.length !== 114) return;
+    // zwakste eerst, gelijke in willekeurige volgorde
+    const qs = weakSpots().map(q => ({ q, x: Math.random() })).sort((x, y) => y.q.w - x.q.w || x.x - y.x).slice(0, 5).map(x => x.q);
+    if (!qs.length) { toast('Nog geen lastige plekken. Reciteer met verborgen tekst, dan onthoudt de app waar je hapert.'); return; }
+    if (G) endGuide();
+    MD = null;
+    T = { qs, i: 0, res: [], weak: true };
+    runQuizStep();
+  }
+  // Voorgezegd wordt alles tot twee woorden vóór de plek; begint de plek vooraan, dan de ayah ervoor.
+  async function runWeakStep(t) {
+    const idx = t.i, q = t.qs[idx];
+    const withPrev = q.from < 3 && q.a > 1;
+    renderGuide();
+    await loadKeys(withPrev ? [[q.s, q.a - 1], [q.s, q.a]] : [[q.s, q.a]], true);
+    if (T !== t || t.i !== idx) return;
+    S.visOverride = 'hidden';
+    const A = S.ayahs[S.ayahs.length - 1];
+    if (!A || A.start + q.from >= A.end) { quizStepFinished(true); return; }
+    S.stopAt = Math.min(A.end, A.start + q.to + 3);
+    const n = Math.max(A.start, A.start + q.from - 2);
+    presetPrompt(n);
+    const locs = [];
+    for (let i = Math.max(0, n - 3); i < n; i++) {
+      const B = S.ayahs[S.words[i].ai];
+      let qw = null;
+      try { qw = await loadQcWords(B.sn, B.num); } catch { /* zonder internet: eigen telling */ }
+      if (T !== t || t.i !== idx) return;
+      locs.push(`${B.sn}:${B.num}:${qcIndexOf(i, qw)}`);
+    }
+    await playWords(locs);
+    if (T === t && t.i === idx && !S.finished) startListening();
+  }
+  function saveWeakStep(q) {
+    const A = S.ayahs[S.ayahs.length - 1], P = getProgress(), r = P.ayat[q.s + ':' + q.a];
+    if (!r) return;
+    markWeak(r, A, A.start, Math.min(A.end, S.p));
+    store.set('hifz:progress', P);
+    refreshWeak(); render(); renderStats();
+  }
+  function weakDone() {
+    const t = T;
+    stopDrills();
+    const done = t.res.filter(r => !r.skipped), good = done.filter(r => !r.err && !r.hints).length, left = weakSpots().length;
+    showDialog('Lastige plekken geoefend',
+      [[good, 'goed'], [done.length - good, 'nog lastig'], [left, left === 1 ? 'plek over' : 'plekken over']],
+      [...t.res.map(r => ({ l: `${surahEn(r.s)} ${r.s}:${r.a}`, cls: r.skipped ? '' : !r.err && !r.hints ? 'good' : 'bad', v: resultText(r) })),
+       'Een plek verdwijnt als je hem een paar keer goed uit je hoofd zegt.'],
+      [{ label: 'Sluiten', primary: !left, fn: () => {} }, ...(left ? [{ label: 'Nog een ronde', primary: true, fn: startWeakDrill }] : [])]);
   }
 
   /* ---------- Gelijkende ayat (mutashabihat) oefenen ---------- */
@@ -2066,10 +2166,10 @@
   }
 
   /* ---------- Overzicht van je voortgang ---------- */
-  // Sterkte per ayah: zwak (recente fout of lage groeifactor), sterk (lange pauze, geen fout), bezig.
+  // Sterkte per ayah: zwak (laatst meer dan een enkele misser voor zijn lengte, of lage groeifactor), sterk (lange pauze, geen fout), bezig.
   function strength(r) {
     if (!r || !r.learned) return 'new';
-    if ((r.le || 0) > 0 || (r.ease && r.ease < 2.0)) return 'weak';
+    if (srsGrade(r.le || 0, r.n) <= 2 || (r.ease && r.ease < 2.0)) return 'weak';
     if ((r.int || 0) >= 14) return 'strong';
     return 'busy';
   }
@@ -2279,7 +2379,12 @@
   function cleanRecord(r) {
     if (!r || typeof r !== 'object') return null;
     const o = {};
-    for (const k of ['c', 'e', 'le', 'm', 'int', 'di', 'ease', 'learned']) if (Number.isFinite(r[k])) o[k] = r[k];
+    for (const k of ['c', 'e', 'le', 'm', 'n', 'wa', 'int', 'di', 'ease', 'learned']) if (Number.isFinite(r[k])) o[k] = r[k];
+    if (r.ww && typeof r.ww === 'object') {
+      const ww = {};
+      for (const [k, v] of Object.entries(r.ww)) if (/^\d{1,3}$/.test(k) && Number.isInteger(v) && v > 0) ww[k] = Math.min(4, v);
+      if (Object.keys(ww).length) o.ww = ww;
+    }
     for (const k of ['l', 'lr', 'due', 'since']) if (isDay(r[k])) o[k] = r[k];
     return o;
   }
@@ -2293,6 +2398,9 @@
       if (!c) continue;
       const mine = cur.ayat[k];
       if (!mine || last(c) > last(mine) || (last(c) === last(mine) && (c.c || 0) > (mine.c || 0))) { cur.ayat[k] = c; ayat++; }
+      // zwakke woorden: de laatst bijgewerkte lijst wint (oefenen van lastige plekken is geen herhaling)
+      const o = cur.ayat[k], w = mine && (mine.wa || 0) > (c.wa || 0) ? mine : c;
+      if ((w.wa || 0) !== (o.wa || 0)) { o.wa = w.wa; if (w.ww) o.ww = w.ww; else delete o.ww; }
     }
     for (const [k, r] of Object.entries(inc.words || {})) {
       const c = cleanWord(r);
@@ -2807,6 +2915,8 @@
     if ($('#quizSub')) {
       const n = Object.values(P.ayat).filter(r => r.learned).length;
       $('#quizSub').textContent = n >= 2 ? `5 vragen uit ${n} ayat die je kent` : 'Leer eerst een paar ayat';
+      const spots = weakSpots().length;
+      $('#weakSub').textContent = spots ? `${spots} ${spots === 1 ? 'plek' : 'plekken'} waar je haperde` : 'Verschijnen als je met verborgen tekst reciteert';
       const pairs = Q.ayat ? mutPairs().length : null;
       $('#mutSub').textContent = pairs == null ? 'Ayat die op elkaar lijken uit elkaar houden' : pairs ? `${pairs} ${pairs === 1 ? 'paar' : 'paren'} in wat je kent` : 'Nog geen paren in wat je kent';
     }
@@ -3898,7 +4008,7 @@
       const el = e.target.closest('.w.hid');
       if (el) {
         const w = S.words[+el.dataset.i];
-        w.peek = true; S.ayahs[w.ai].peeks++;
+        w.peek = true; w.peeked = true; S.ayahs[w.ai].peeks++;
         render();
         setTimeout(() => { w.peek = false; render(); }, 1500);
         return;
@@ -3933,6 +4043,7 @@
     $('#quizBtn').addEventListener('click', () => startQuiz(0));
     $('#quizSurahBtn').addEventListener('click', () => { if (S.surah) startQuiz(S.surah.n); });
     $('#mutBtn').addEventListener('click', showMutList);
+    $('#weakBtn').addEventListener('click', startWeakDrill);
     $('#planEdit').addEventListener('click', openPlanDialog);
     $('#overviewBtn').addEventListener('click', openOverview);
     $('#overviewBtn2').addEventListener('click', openOverview);
@@ -4004,7 +4115,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, renderStats, startQuiz, quizState: () => T, mutState: () => MD, pickQuiz, mutPairs, lcsMask, showMutList, showMutPair, startMutDrill, dailyGoal, achStats, bestStreak, flushTime, time: TIME, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { weakSpots, startWeakDrill, strength, say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, renderStats, startQuiz, quizState: () => T, mutState: () => MD, pickQuiz, mutPairs, lcsMask, showMutList, showMutPair, startMutDrill, dailyGoal, achStats, bestStreak, flushTime, time: TIME, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).
