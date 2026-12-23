@@ -6,6 +6,7 @@ Een web-app om de Koran te memoriseren. Je reciteert uit je hoofd terwijl de app
 
 ## Functies
 
+- **Vandaag:** de app opent met één startknop die je achter elkaar door je dag leidt: herhalen, nieuwe stof en lastige plekken. Stop je halverwege, dan ga je later verder waar je was.
 - **Meeluisteren** met de spraakherkenning van de browser (Chrome of Edge; op Android in Chrome).
 - **Proef: Tarteel-model op je eigen apparaat.** Kies bij Herkenning het Koran-spraakmodel van Tarteel ([whisper-tiny-ar-quran](models/whisper-tiny-ar-quran-v2/README.md), Apache-2.0, ongeveer 65 MB). Het draait in je browser en je stem verlaat je apparaat niet. In plaats van vrij te raden wat je zei, **controleert** het per stukje welke van de verwachte woorden erin zitten (zie hieronder).
 - **Tekst tonen of verbergen:** zichtbaar, alleen het eerste woord, of helemaal verborgen.

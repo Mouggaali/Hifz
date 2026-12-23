@@ -748,6 +748,7 @@
     for (let j = ai; j < S.ayahs.length; j++) { S.ayahs[j].done = false; S.ayahs[j].peeks = 0; }
     for (let i = a.start; i < S.words.length; i++) S.words[i].peeked = false;
     S.p = a.start; S.mism = 0; S.finished = false;
+    if (D && D.wait) { D.wait = false; renderGuide(); }
     if (S.heardAt) S.heardAt.length = Math.min(S.heardAt.length, a.start);
     M.utt = null;
     if (isModel()) prefetchBaseline();
@@ -1048,8 +1049,9 @@
   }
   // Ayat die vandaag herhaald moeten worden, samengevoegd tot aaneengesloten stukken.
   const MAX_REV = [0, 10, 20, 30, 50, 100];
-  function dueRuns() {
-    const due = reviewToday().pick.slice();
+  const dueRuns = () => mergeRuns(reviewToday().pick);
+  function mergeRuns(list) {
+    const due = list.slice();
     due.sort((x, y) => x.s - y.s || x.a - y.a);
     const runs = [];
     for (const d of due) {
@@ -1167,6 +1169,7 @@
     if (!S.list.length) return;
     const P = getProgress(), R = reviewToday();
     renderBacklog(R);
+    renderToday(P, R);
     const t = P.days[today()] || {};
     // Nieuw
     const box = $('#planNew');
@@ -1276,10 +1279,159 @@
     toast('Je plan is opgeslagen');
   }
 
+  /* ---------- Vandaag: één knop door je dagplan ---------- */
+  // Volgorde: herhalen, nieuwe stof, lastige plekken. Wat er nog te doen is, wordt telkens opnieuw
+  // bepaald; stop je halverwege, dan gaat Start later vanzelf verder waar je was.
+  const dayMarks = () => (settings.dayDone && settings.dayDone.day === today() ? settings.dayDone : { day: today() });
+  function markDay(k) { settings.dayDone = { ...dayMarks(), [k]: 1 }; saveSettings(); }
+  function dayState(P = getProgress(), R = reviewToday()) {
+    const t = P.days[today()] || {}, m = dayMarks(), p = settings.plan;
+    let nw; // geen | af | klaar | pauze | open
+    if (!p) nw = 'geen';
+    else if (p.done) nw = 'af';
+    else if (m.nw || (p.unit === 'page' ? (t.np || 0) >= 1 : (t.n || 0) >= p.perDay)) nw = 'klaar';
+    else nw = R.behind ? 'pauze' : 'open';
+    const spots = weakSpots().length;
+    return { rev: R.pick.length, revDone: R.done, nw, spots: m.weak ? 0 : Math.min(5, spots), weakDone: !!m.weak };
+  }
+  function newLabel() {
+    const p = settings.plan;
+    if (p.unit === 'page') return p.parts === 1 ? '1 pagina' : p.parts === 2 ? '½ pagina' : '¼ pagina';
+    const r = newRange(), n = r ? r.to - r.from + 1 : 0;
+    return `${n} ${n === 1 ? 'ayah' : 'ayat'}`;
+  }
+  function renderToday(P, R) {
+    const st = dayState(P, R), n = streak(P.days);
+    $('#dayStreak').textContent = `${n} ${n === 1 ? 'dag' : 'dagen'} op rij`;
+    const learned = Object.values(P.ayat).some(r => r.learned);
+    const rows = [
+      ['Herhalen', st.rev ? `${st.rev} ${st.rev === 1 ? 'ayah' : 'ayat'}` : st.revDone ? 'klaar' : 'niets te herhalen', !st.rev],
+      ['Nieuw leren', st.nw === 'open' ? newLabel() : { geen: 'nog geen plan', af: 'je plan is af', klaar: 'klaar', pauze: 'wacht op je achterstand' }[st.nw], st.nw === 'klaar' || st.nw === 'af'],
+      ['Lastige plekken', st.spots ? `${st.spots} ${st.spots === 1 ? 'plek' : 'plekken'}` : st.weakDone ? 'klaar' : 'geen', !st.spots]
+    ];
+    const ul = $('#dayRows');
+    ul.innerHTML = '';
+    rows.forEach(([l, v, ok], i) => {
+      const li = document.createElement('li');
+      li.className = ok ? 'ok' : '';
+      li.innerHTML = '<i aria-hidden="true"></i><span></span><span class="v"></span>';
+      li.children[0].textContent = ok ? '✓' : String(i + 1);
+      li.children[1].textContent = l; li.children[2].textContent = v;
+      ul.appendChild(li);
+    });
+    $('#dayPlanBtn').hidden = st.nw !== 'geen' || !learned;
+    // de knop
+    const todo = [st.rev && `${st.rev} herhalen`, st.nw === 'open' && `${newLabel()} nieuw`, st.spots && `${st.spots} lastige ${st.spots === 1 ? 'plek' : 'plekken'}`].filter(Boolean);
+    const empty = !learned && st.nw === 'geen';
+    $('#dayBtn').classList.toggle('done', !todo.length && !empty);
+    $('#dayBtnT').textContent = empty ? 'Maak je plan' : !todo.length ? 'Klaar voor vandaag ✓' : D || st.revDone || st.nw === 'klaar' || st.weakDone ? 'Ga verder' : 'Start';
+    $('#dayBtnS').textContent = empty ? 'Kies waar je begint en hoeveel je per dag leert' : todo.length ? todo.join(' · ') : 'Tik om je nog te laten overhoren';
+  }
+  function startDay() {
+    if (S.list.length !== 114) return;
+    if (D) { showTab('reciteer'); return; }
+    const st = dayState();
+    if (!st.rev && st.nw !== 'open' && !st.spots) {
+      if (st.nw === 'geen' && !Object.values(getProgress().ayat).some(r => r.learned)) openPlanDialog(); else startQuiz(0);
+      return;
+    }
+    if (G) endGuide();
+    stopDrills();
+    D = { skip: new Set(), page: S.view === 'page', cur: null, wait: false, newDone: false };
+    dayNext();
+  }
+  async function dayNext() {
+    const d = D;
+    if (!d) return;
+    d.cur = null; d.wait = false;
+    const R = reviewToday(), st = dayState(getProgress(), R);
+    // 1. herhalen
+    const due = R.pick.filter(x => !d.skip.has(x.s + ':' + x.a));
+    if (due.length) {
+      let load, name, keys;
+      if (d.page && PAGE_STARTS) {
+        const pg = Math.min(...due.map(x => pageOf(x.s, x.a)));
+        keys = due.filter(x => pageOf(x.s, x.a) === pg).map(x => x.s + ':' + x.a);
+        name = `Pagina ${pg}`; load = () => loadPages(pg, pg, true);
+      } else {
+        const runs = mergeRuns(due), r = runs.find(x => x.kind === 'sabqi') || runs[0];
+        keys = rangeKeys(r.s, r.from, r.to).map(k => k.join(':'));
+        name = rangeName(r.s, r.from, r.to); load = () => loadRange(r.s, r.from, r.to, true);
+      }
+      d.cur = { name, keys, left: due.length, done: R.done };
+      const cur = d.cur, before = S.items;
+      S.visOverride = 'hidden';
+      renderGuide();
+      await load();
+      if (D !== d || d.cur !== cur) return;
+      if (S.items === before) { endDay(); return; } // laden mislukt: de melding staat in beeld
+      startListening();
+      return;
+    }
+    S.visOverride = null;
+    // 2. nieuwe stof
+    if (st.nw === 'open' && !d.newDone) {
+      const p = settings.plan;
+      let keys = [], page = 0;
+      if (p.unit === 'page') {
+        try {
+          // een leeg deel (lange ayah) overslaan
+          for (let i = 0; i < 8 && !keys.length && !p.done; i++) { page = p.page; keys = await portionKeys(p.page, p.part || 0, p.parts); if (!keys.length) advancePlan(null); }
+        } catch { toast('De pagina kon niet geladen worden. Controleer je internet.', 'warn'); if (D === d) stopDay(); return; }
+        if (D !== d) return;
+      } else { const r = newRange(); if (r) keys = rangeKeys(r.s, r.from, r.to); }
+      if (keys.length) { startGuideKeys(keys, true, page ? { page } : undefined, true); return; }
+    }
+    // 3. lastige plekken
+    if (st.spots) { startWeakDrill(true); return; }
+    dayDone();
+  }
+  function dayReviewFinished() {
+    const d = D, cur = d.cur, { err, hints } = errHints();
+    for (const k of cur.keys) d.skip.add(k); // in deze ronde niet nog eens
+    d.wait = true;
+    if (!err && !hints) {
+      toast(`${cur.name} foutloos ✓`);
+      setTimeout(() => { if (D === d && d.cur === cur && S.finished) dayNext(); }, 1200);
+    } else {
+      toast(`${cur.name}: ${resultText({ err, hints })}`, 'warn');
+    }
+    renderGuide();
+  }
+  function daySkip() {
+    for (const k of D.cur.keys) D.skip.add(k);
+    stopListening(); stopAudio();
+    dayNext();
+  }
+  function endDay() {
+    if (!D) return;
+    D = null;
+    S.visOverride = null;
+    renderGuide(); render(); renderPlan();
+  }
+  // Stoppen of klaar: terug naar Vandaag, en naar de mushaf-pagina's als je per pagina oefent.
+  function stopDay() {
+    const page = D && D.page;
+    stopDrills();
+    if (G) endGuide();
+    endDay();
+    showTab('vandaag');
+    if (page && S.view !== 'page') { stayOnTab = true; loadPages(settings.page || 1, settings.pageTo || settings.page || 1); }
+  }
+  function dayDone() {
+    stopDay();
+    const P = getProgress(), st = dayState(P), t = P.days[today()] || {}, n = streak(P.days);
+    showDialog(st.rev ? 'Bijna klaar' : 'Klaar voor vandaag!',
+      [[st.revDone, 'herhaald'], [t.n || 0, 'nieuw geleerd'], [n, n === 1 ? 'dag op rij' : 'dagen op rij']],
+      [st.rev ? `Je hebt ${st.rev} ${st.rev === 1 ? 'ayah' : 'ayat'} overgeslagen. Die blijven klaarstaan bij Vandaag.` : 'Mashallah, je hebt alles van vandaag gedaan.'],
+      [{ label: 'Sluiten', primary: true, fn: () => {} }]);
+  }
+
   /* ---------- Leermodus: stap voor stap ---------- */
   let G = null; // { keys, steps, i, tries, isPlan, plan }
   let T = null;  // overhoren: { qs, i, res, surah }; lastige plekken: ook weak: true, en per vraag from/to
   let MD = null; // gelijkende ayat oefenen: { pair, list, steps, i, res }
+  let D = null;  // de dagoefening (Vandaag): { skip, page, cur, wait, newDone }
   function buildSteps(keys) {
     const multi = new Set(keys.map(k => k[0])).size > 1;
     const name = ([sn, a]) => multi ? `${surahEn(sn)} ${a}` : `ayah ${a}`;
@@ -1294,7 +1446,8 @@
     return st;
   }
   function startGuide(s, from, to, isPlan) { startGuideKeys(rangeKeys(s, from, to), isPlan); }
-  function startGuideKeys(keys, isPlan, plan) {
+  function startGuideKeys(keys, isPlan, plan, fromDay) {
+    if (fromDay !== true) endDay();
     G = { keys, steps: buildSteps(keys), i: 0, tries: 0, isPlan: !!isPlan, plan: plan || null };
     runStep();
   }
@@ -1363,7 +1516,8 @@
     if (g.isPlan && g.plan && g.plan.page) d.np = (d.np || 0) + 1; // deel van een pagina geleerd
     P.days[today()] = d;
     store.set('hifz:progress', P);
-    if (g.isPlan) advancePlan(g);
+    if (g.isPlan) { advancePlan(g); markDay('nw'); }
+    if (D) { renderStats(); toast(`${keysName(g.keys)} geleerd ✓`); D.newDone = true; dayNext(); return; }
     if (g.plan && g.plan.page) loadPages(g.plan.page, g.plan.page); else loadKeys(g.keys);
     showDialog('Goed gedaan!',
       [[cnt, cnt === 1 ? 'ayah geleerd' : 'ayat geleerd'], [g.steps.length, 'stappen'], ['morgen', 'eerste herhaling']],
@@ -1378,6 +1532,16 @@
   }
   function renderGuide() {
     const el = $('#guide');
+    $('#gSkip').textContent = D && D.wait && !G && !T ? 'Volgende' : 'Overslaan';
+    if (D && D.cur && !G && !T && !MD) {
+      el.hidden = false;
+      $('#gStep').textContent = 'Vandaag · herhalen';
+      $('#gTitle').textContent = D.cur.name;
+      $('#gHint').textContent = D.wait ? 'Bekijk waar het misging. Tik op Volgende om verder te gaan, of op Opnieuw om het nog eens te proberen.'
+        : `Reciteer uit je hoofd. Nog ${D.cur.left} ${D.cur.left === 1 ? 'ayah' : 'ayat'} te herhalen.`;
+      $('#gBar').style.width = Math.round(100 * D.cur.done / Math.max(1, D.cur.done + D.cur.left)) + '%';
+      return;
+    }
     if (T || MD) {
       el.hidden = false;
       if (T) {
@@ -1581,6 +1745,7 @@
       toast(onlySurah ? 'Je kent nog geen ayat uit deze surah. Leer er eerst een paar.' : 'Leer eerst een paar ayat, dan kan de app je overhoren.', 'warn');
       return;
     }
+    endDay();
     if (G) endGuide();
     MD = null;
     T = { qs, i: 0, res: [], surah: onlySurah || 0 };
@@ -1668,8 +1833,9 @@
     }
     return out;
   }
-  function startWeakDrill() {
+  function startWeakDrill(fromDay) {
     if (S.list.length !== 114) return;
+    if (fromDay !== true) endDay();
     // zwakste eerst, gelijke in willekeurige volgorde
     const qs = weakSpots().map(q => ({ q, x: Math.random() })).sort((x, y) => y.q.w - x.q.w || x.x - y.x).slice(0, 5).map(x => x.q);
     if (!qs.length) { toast('Nog geen lastige plekken. Reciteer met verborgen tekst, dan onthoudt de app waar je hapert.'); return; }
@@ -1712,12 +1878,14 @@
   function weakDone() {
     const t = T;
     stopDrills();
+    markDay('weak');
+    if (D) { renderStats(); dayNext(); return; }
     const done = t.res.filter(r => !r.skipped), good = done.filter(r => !r.err && !r.hints).length, left = weakSpots().length;
     showDialog('Lastige plekken geoefend',
       [[good, 'goed'], [done.length - good, 'nog lastig'], [left, left === 1 ? 'plek over' : 'plekken over']],
       [...t.res.map(r => ({ l: `${surahEn(r.s)} ${r.s}:${r.a}`, cls: r.skipped ? '' : !r.err && !r.hints ? 'good' : 'bad', v: resultText(r) })),
        'Een plek verdwijnt als je hem een paar keer goed uit je hoofd zegt.'],
-      [{ label: 'Sluiten', primary: !left, fn: () => {} }, ...(left ? [{ label: 'Nog een ronde', primary: true, fn: startWeakDrill }] : [])]);
+      [{ label: 'Sluiten', primary: !left, fn: () => {} }, ...(left ? [{ label: 'Nog een ronde', primary: true, fn: () => startWeakDrill() }] : [])]);
   }
 
   /* ---------- Gelijkende ayat (mutashabihat) oefenen ---------- */
@@ -1866,6 +2034,7 @@
     wpButtons(btns);
   }
   function startMutDrill(pair, list) {
+    endDay();
     if (G) endGuide();
     T = null;
     const steps = [pair.A, pair.B].map(([sn, a]) => ({ target: [sn, a], keys: a > 1 ? [[sn, a - 1], [sn, a]] : [[sn, a]] }));
@@ -3067,6 +3236,7 @@
     if (G) { guideStepFinished(); return; }
     if (T) { quizStepFinished(false); return; }
     if (MD) { mutStepFinished(false); return; }
+    if (D && D.cur) { dayReviewFinished(); return; }
     const words = S.words.length;
     const err = S.status.filter(s => s === 'err').length;
     const hints = S.status.filter(s => s === 'hint').length + S.ayahs.reduce((t, a) => t + a.peeks, 0);
@@ -3918,6 +4088,7 @@
   // keepGuide: aangeroepen door de leermodus zelf; anders stopt de leermodus
   async function loadRange(n, from, to, keepGuide) {
     toRecite();
+    if (!keepGuide) endDay();
     if (!keepGuide && G) endGuide();
     if (!keepGuide) stopDrills();
     stopListening(); stopAudio();
@@ -3945,6 +4116,7 @@
   // Oefenen per mushaf-pagina (Madani, 604 pagina's). Een pagina kan meerdere surahs bevatten.
   async function loadPages(from, to, keepGuide) {
     toRecite();
+    if (!keepGuide) endDay();
     if (!keepGuide && G) endGuide();
     if (!keepGuide) stopDrills();
     stopListening(); stopAudio();
@@ -3983,8 +4155,8 @@
     renderStats();
   }
 
-  // Tabbladen: Reciteer, Kiezen, Dashboard, Instellingen.
-  const TABS = ['reciteer', 'kies', 'dash', 'instel'];
+  // Tabbladen: Vandaag, Reciteer, Kiezen, Dashboard, Instellingen.
+  const TABS = ['vandaag', 'reciteer', 'kies', 'dash', 'instel'];
   let stayOnTab = false; // keuzes in het tabblad Kiezen laden de tekst zonder van tabblad te wisselen
   function showTab(t) {
     if (!TABS.includes(t)) t = 'reciteer';
@@ -4109,12 +4281,14 @@
         }
       } else markKnown(S.surah.n, S.from, S.to);
     });
-    $('#gSkip').addEventListener('click', () => { if (T) quizStepFinished(true); else if (MD) mutStepFinished(true); else guideNext(); });
-    $('#gStop').addEventListener('click', () => { stopListening(); stopAudio(); if (T || MD) stopDrills(); else endGuide(); });
+    $('#gSkip').addEventListener('click', () => { if (D && D.cur && !G && !T) daySkip(); else if (T) quizStepFinished(true); else if (MD) mutStepFinished(true); else guideNext(); });
+    $('#gStop').addEventListener('click', () => { stopListening(); stopAudio(); if (D) { stopDay(); return; } if (T || MD) stopDrills(); else endGuide(); });
     $('#quizBtn').addEventListener('click', () => startQuiz(0));
     $('#quizSurahBtn').addEventListener('click', () => { if (S.surah) startQuiz(S.surah.n); });
     $('#mutBtn').addEventListener('click', showMutList);
-    $('#weakBtn').addEventListener('click', startWeakDrill);
+    $('#weakBtn').addEventListener('click', () => startWeakDrill());
+    $('#dayBtn').addEventListener('click', startDay);
+    $('#dayPlanBtn').addEventListener('click', openPlanDialog);
     $('#planEdit').addEventListener('click', openPlanDialog);
     $('#overviewBtn').addEventListener('click', openOverview);
     $('#overviewBtn2').addEventListener('click', openOverview);
@@ -4181,12 +4355,13 @@
     if (!PAGE_STARTS || !JUZ_STARTS) loadPageStarts().then(renderStats).catch(() => { /* zonder juz-indeling */ });
     backupReminder();
     initSync();
+    stayOnTab = true; // de app opent op Vandaag
     if (settings.view === 'page') loadPages(settings.page || 1, settings.pageTo || settings.page || 1);
     else loadRange(settings.surah, settings.from, settings.to);
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { reviewToday, setMaxRev, weakSpots, startWeakDrill, strength, say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, renderStats, startQuiz, quizState: () => T, mutState: () => MD, pickQuiz, mutPairs, lcsMask, showMutList, showMutPair, startMutDrill, dailyGoal, achStats, bestStreak, flushTime, time: TIME, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { startDay, dayState, dayInfo: () => D, reviewToday, setMaxRev, weakSpots, startWeakDrill, strength, say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, renderStats, startQuiz, quizState: () => T, mutState: () => MD, pickQuiz, mutPairs, lcsMask, showMutList, showMutPair, startMutDrill, dailyGoal, achStats, bestStreak, flushTime, time: TIME, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).
