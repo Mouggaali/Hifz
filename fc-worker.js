@@ -13,7 +13,7 @@ ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(6, (na
 
 // Oude modelversies opruimen.
 (async () => {
-  try { for (const k of await caches.keys()) if (k.startsWith('hifz-model-fastconformer') && k !== CACHE) await caches.delete(k); } catch { /* niet erg */ }
+  try { for (const k of await caches.keys()) if (k.startsWith('hifz-model-') && k !== CACHE) await caches.delete(k); } catch { /* niet erg */ }
 })();
 
 const sizes = {}; // bestand -> { loaded, total } voor de voortgang

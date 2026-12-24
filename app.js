@@ -387,6 +387,7 @@
     store.get('hifz:settings', {})
   );
   if (settings.engine === 'tarteel-base') settings.engine = 'tarteel';
+  if (settings.engine === 'tilawa') settings.engine = 'fc'; // proefmodel uit v47, weer verwijderd
   // Eenmalig: wie het Tarteel-model gebruikte, gaat over op het betere FastConformer-model.
   let movedToFc = false;
   if (!settings.fcMigrated) {
@@ -562,7 +563,7 @@
     S.heardAt = [];
     S.p = 0; S.mism = 0; S.finished = false; S.stopAt = 0;
     refreshWeak();
-    if (typeof M !== 'undefined') M.utt = null; M.liveStale = true;
+    if (typeof M !== 'undefined') M.utt = null;
     render();
     if (pageView) fitPage();
     fillTranslation();
@@ -737,7 +738,7 @@
 
   function hint() {
     if (S.finished || S.p >= S.words.length) return;
-    M.utt = null; M.liveStale = true; // de app schoof zelf door: een nieuwe zin begint
+    M.utt = null; // de app schoof zelf door: een nieuwe zin begint
     S.status[S.p] = 'hint'; S.p++; S.mism = 0;
     afterProgress(); render();
   }
@@ -750,7 +751,7 @@
     S.p = a.start; S.mism = 0; S.finished = false;
     if (D && D.wait) { D.wait = false; renderGuide(); }
     if (S.heardAt) S.heardAt.length = Math.min(S.heardAt.length, a.start);
-    M.utt = null; M.liveStale = true;
+    M.utt = null;
     if (isModel()) prefetchBaseline();
     heardFinal = ''; showHeard('', '');
     render();
@@ -1695,7 +1696,7 @@
     n = Math.min(n, S.words.length);
     for (let i = 0; i < n; i++) S.status[i] = 'prompt';
     S.p = n; S.mism = 0;
-    if (typeof M !== 'undefined') M.utt = null; M.liveStale = true;
+    if (typeof M !== 'undefined') M.utt = null;
     render();
   }
   function stopDrills() {
@@ -3406,9 +3407,7 @@
     'tarteel': { name: 'whisper-tiny-ar-quran-v2', label: 'Tarteel-model', worker: 'asr-worker.js' },
     'tarteel-base': { name: 'whisper-tiny-ar-quran-v2', label: 'Tarteel-model', worker: 'asr-worker.js' }, // oude keuze → zelfde model
     // FastConformer: schrijft uit wat je zegt (vult geen woorden aan); daarna dezelfde vergelijking als bij Google.
-    'fc': { name: 'fastconformer-quran-v2', label: 'FastConformer-model', worker: 'fc-worker.js', asr: true, mb: 100 },
-    // Tilawa (proef): volgt doorlopend mee en meldt zelf welke woorden fout of overgeslagen zijn.
-    'tilawa': { name: 'tilawa-v6', label: 'Tilawa-model', worker: 'tilawa-worker.js', live: true, mb: 42 }
+    'fc': { name: 'fastconformer-quran-v2', label: 'FastConformer-model', worker: 'fc-worker.js', asr: true }
   };
   // Gemiddelde log-kans per woord waaronder een woord als fout/overgeslagen telt. Afgesteld op
   // recitaties van gewone reciteurs (RetaSy): ±2% van de goede woorden komt eronder.
@@ -3429,7 +3428,6 @@
   const curModel = () => (MODELS[settings.engine] || MODELS.tarteel).name;
   const curLabel = () => (MODELS[settings.engine] || MODELS.tarteel).label;
   const isAsr = () => !!(MODELS[settings.engine] || {}).asr;
-  const isLive = () => !!(MODELS[settings.engine] || {}).live;
   const dlog = (...a) => { if (M.debug) M.log.push([Math.round(performance.now()), ...a]); };
   const M = {
     worker: null, state: 'idle', model: null, // state: idle | loading | ready | error
@@ -3476,12 +3474,6 @@
         M.state = 'error';
         modelStatus('Het model kon niet geladen worden: ' + m.message, 'warn');
         M.waiters.splice(0).forEach(w => w.fail(new Error(m.message)));
-      } else if (m.type === 'live') {
-        liveEvents(m);
-      } else if (m.type === 'live-error') {
-        M.live = null;
-        toast('Herkenning mislukt: ' + m.message, 'warn');
-        if (S.listening) stopListening();
       } else if (m.type === 'transcribed') {
         // vrij uitgeschreven stukje: afgedwaald naar een gelijkende ayah?
         const words = (m.text || '').split(/\s+/).map(norm).filter(Boolean);
@@ -3538,14 +3530,14 @@
   }
 
   // Bij het openen alleen laden als het model al op dit apparaat staat; anders eerst vragen
-  // (tientallen MB): via de knop, of vanzelf bij de eerste tik op de microfoon.
+  // (ongeveer 100 MB): via de knop, of vanzelf bij de eerste tik op de microfoon.
   async function preloadModel() {
     let have = M.state === 'ready' || M.state === 'loading';
-    if (!have && (isAsr() || isLive())) {
+    if (!have && isAsr()) {
       try { have = await caches.has('hifz-model-' + curModel()); } catch { have = true; }
     } else have = true;
     if (have) { loadModel().catch(() => {}); return; }
-    modelStatus(`Het ${curLabel()} staat nog niet op dit apparaat (ongeveer ${MODELS[settings.engine].mb} MB, liefst via wifi). `);
+    modelStatus(`Het ${curLabel()} staat nog niet op dit apparaat (ongeveer 100 MB, liefst via wifi). `);
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'link'; b.textContent = 'Nu downloaden';
     b.onclick = () => loadModel().catch(() => {});
@@ -3679,7 +3671,7 @@
   // Venster vanaf je huidige positie; de basislijn ervan alvast laten berekenen terwijl je reciteert.
   const PREFETCH_UNITS = 45;
   function prefetchBaseline() {
-    if (!isModel() || isAsr() || isLive() || M.state !== 'ready' || !S.words.length || S.p >= S.words.length) return;
+    if (!isModel() || isAsr() || M.state !== 'ready' || !S.words.length || S.p >= S.words.length) return;
     const u0 = S.words[S.p].unit;
     const units = S.units.slice(u0, u0 + PREFETCH_UNITS).map(u => u.text);
     if (M.lastPrefetch === u0 + '|' + units[0]) return;
@@ -3865,11 +3857,10 @@
     showHeard('', '');
     M.starting = true;
     try {
-      const live = isLive();
       await loadModel();
       if (!S.listening) return; // gebruiker heeft intussen gestopt
       prefetchBaseline();
-      M.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: !live, noiseSuppression: !live, autoGainControl: !live } }); // Tilawa hoort liever het onbewerkte geluid
+      M.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       if (!S.listening) { stopCapture(); return; }
       M.ctx = new AudioContext();
       const url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
@@ -3882,7 +3873,7 @@
       src.connect(M.node); M.node.connect(M.sink); M.sink.connect(M.ctx.destination);
       M.vad = newVad();
       M.carry = new Float32Array(0);
-      M.node.port.onmessage = e => live ? livePush(e.data, M.ctx.sampleRate) : feed(e.data, M.ctx.sampleRate);
+      M.node.port.onmessage = e => feed(e.data, M.ctx.sampleRate);
       lastScrolled = -1;
       render();
     } catch (err) {
@@ -3897,7 +3888,6 @@
 
   function stopCapture() {
     if (M.vad && M.vad.speaking) flushSegment(true);
-    liveEnd();
     if (M.node) { M.node.port.onmessage = null; try { M.node.disconnect(); } catch { /* niets */ } }
     if (M.stream) M.stream.getTracks().forEach(t => t.stop());
     if (M.ctx) M.ctx.close().catch(() => {});
@@ -4039,157 +4029,6 @@
     if (!M.holdQueue) pumpQueue();
   }
 
-  /* ---------- Tilawa (proef): doorlopend meeluisteren ---------- */
-  // De achtergrondtaak meldt telkens welke woorden je zei en welke fout of overgeslagen lijken. Een fout
-  // wordt vaak pas één of twee woorden later zeker. Daarom: gehoorde woorden worden meteen groen, bij een
-  // open vermoeden wacht de app, en een al groen woord kan alsnog rood worden.
-  const LIVE_WAIT_MS = 6000;  // zo lang mag een vermoeden of een gat open blijven
-  const LIVE_TAIL_MS = 700;   // stilte na het laatste woord: afronden
-  // In deze ayat telt Tilawa بعد ما als twee woorden en onze tekst als één.
-  const LIVE_JOINED = { '2:181': 1, '8:6': 1, '13:37': 1 };
-  function liveIndex(L, w) {
-    const ai = S.ayahs.findIndex((a, i) => i >= L.a0 && i <= L.a1 && a.sn === w.surah && a.num === w.ayah);
-    if (ai < 0) return -1;
-    const a = S.ayahs[ai];
-    let k = w.word - 1;
-    if (LIVE_JOINED[a.sn + ':' + a.num]) { for (let i = a.start; i < a.end; i++) if (S.words[i].n === 'بعدما') { if (k > i - a.start) k--; break; } }
-    return Math.min(a.start + k, a.end - 1);
-  }
-  function liveWord(a, i) { // omgekeerd: plaats in onze tekst → woordnummer bij Tilawa
-    let k = i - a.start + 1;
-    if (LIVE_JOINED[a.sn + ':' + a.num]) for (let j = a.start; j < i; j++) if (S.words[j].n === 'بعدما') { k++; break; }
-    return k;
-  }
-  function liveStart() {
-    M.liveStale = false;
-    M.live = null;
-    if (!S.words.length || S.finished || S.p >= S.words.length) return null;
-    const a0 = S.words[S.p].ai;
-    let a1 = a0;
-    // zolang de ayat op elkaar aansluiten (bij herhalen kunnen er losse ayat achter elkaar staan)
-    for (; a1 + 1 < S.ayahs.length; a1++) {
-      const x = S.ayahs[a1], y = S.ayahs[a1 + 1];
-      if (!((y.sn === x.sn && y.num === x.num + 1) || (y.sn === x.sn + 1 && y.num === 1 && x.num === S.list[x.sn - 1].count))) break;
-    }
-    const L = M.live = {
-      sid: M.nextId++, words: S.words, from: S.p, sp: S.p, a0, a1, target: Math.min(S.stopAt || S.words.length, S.ayahs[a1].end),
-      k: S.p - 1, cov: new Set(), marks: new Map(), now: 0, gap: null, noise: 0.002, silent: 0, atEnd: 0, sent: 0, rate: 16000, ending: false, tail: []
-    };
-    const A = S.ayahs[a0], B = S.ayahs[a1];
-    M.worker.postMessage({ type: 'live-start', sid: L.sid, passage: { from: { surah: A.sn, ayah: A.num, word: liveWord(A, S.p) }, to: { surah: B.sn, ayah: B.num } } });
-    return L;
-  }
-  function livePush(block, rate) {
-    let L = M.live;
-    if (L && L.ending && L.words === S.words && !M.liveStale) { L.tail.push(block); return; } // eerst het vorige stuk afronden
-    if (!L || M.liveStale || L.words !== S.words || L.sp !== S.p) L = liveStart();
-    if (!L) return;
-    L.rate = rate;
-    const ms = block.length / rate * 1000;
-    let e = 0;
-    for (let i = 0; i < block.length; i++) e += block[i] * block[i];
-    const rms = Math.sqrt(e / block.length);
-    if (rms > Math.max(L.noise * 3, 0.004)) L.silent = 0;
-    else { L.silent += ms; L.noise = Math.max(0.001, L.noise * 0.9 + rms * 0.1); }
-    L.sent += ms / 1000;
-    const samples = block.slice();
-    M.worker.postMessage({ type: 'live-audio', sid: L.sid, samples, rate }, [samples.buffer]);
-    if (L.k >= L.target - 1) {
-      L.atEnd += ms;
-      if (L.silent >= LIVE_TAIL_MS || L.atEnd >= LIVE_WAIT_MS) liveEnd();
-    }
-  }
-  function liveEnd() {
-    const L = M.live;
-    if (!L || L.ending) return;
-    L.ending = true;
-    M.worker.postMessage({ type: 'live-end', sid: L.sid, rate: L.rate });
-  }
-  function liveEvents(m) {
-    const L = M.live;
-    if (!L || L.sid !== m.sid) return;
-    if (L.words !== S.words || L.sp !== S.p || M.liveStale) { M.live = null; return; } // intussen iets anders gekozen
-    for (const e of m.events) {
-      L.now = Math.max(L.now, e.t);
-      if (e.type === 'pos') {
-        for (const w of e.withdrawn || []) { const i = liveIndex(L, w); if (i >= S.p) L.cov.delete(i); }
-        if (e.state !== 'locked' || !e.span) continue;
-        const a = liveIndex(L, e.span.start), b = liveIndex(L, e.span.end);
-        if (a < 0 || b < 0) continue;
-        for (let i = Math.max(a, L.from); i <= b; i++) L.cov.add(i);
-        L.k = Math.max(b, L.from - 1);
-      } else if (['wrong_word', 'omitted_word', 'skipped_passage'].includes(e.cls)) {
-        const i = liveIndex(L, e.at);
-        if (i < 0) continue;
-        const o = L.marks.get(e.id) || { t0: e.t, applied: false };
-        L.marks.set(e.id, Object.assign(o, { i, state: e.state, cls: e.cls, due: o.due || e.due, late: !!m.ended }));
-        if (e.state === 'resolved' && i >= L.from) L.cov.add(i);
-      }
-    }
-    L.now = Math.max(L.now, m.sec * 1000);
-    if (L.sent - m.sec > 4 && !M.liveSlow && S.listening) { M.liveSlow = true; toast('Dit apparaat kan het Tilawa-model niet goed bijhouden. FastConformer werkt hier waarschijnlijk beter.', 'warn'); }
-    liveCommit(L, !!m.ended);
-    if (!m.ended || M.live !== L) return;
-    M.live = null;
-    if (S.listening && !S.finished) for (const b of L.tail) livePush(b, L.rate);
-  }
-  function liveCommit(L, final) {
-    const bad = new Set(), open = new Set(), due = new Set();
-    // Begin je midden in een ayah, dan is Tilawa over de eerste twee woorden vaak onzeker, ook als ze goed zijn.
-    const midden = L.from > S.ayahs[L.a0].start ? L.from + 2 : 0;
-    for (const x of L.marks.values()) {
-      // "Onzeker" telt als fout als je al verder was; niet als het alleen door het stoppen komt.
-      const isBad = x.state === 'confirmed' || (x.state === 'uncertain' && x.i >= midden && L.k > x.i && (!x.late || x.due));
-      const isOpen = x.state === 'suspected' && !final && L.now - x.t0 < LIVE_WAIT_MS;
-      const idx = [];
-      if (x.i >= L.from) idx.push(x.i);
-      // een weggelaten stuk loopt door tot het eerstvolgende woord dat je wel zei
-      if (x.cls !== 'wrong_word') for (let i = Math.max(x.i + 1, L.from); i < L.k && !L.cov.has(i); i++) idx.push(i);
-      for (const i of idx) { if (isBad) bad.add(i); else if (isOpen) { open.add(i); if (x.due) due.add(i); } }
-      if (isBad && !x.applied) {
-        x.applied = true; // maar één keer, zodat jouw eigen correctie blijft staan
-        for (const i of idx) if (i < S.p && S.status[i] === 'ok') correctWord(i, 'err', { learn: false });
-      }
-    }
-    const lim = Math.min(L.k, final ? L.target - 1 : L.target - 2);
-    const before = S.p;
-    while (S.p <= lim) {
-      const i = S.p;
-      if (open.has(i)) break;
-      if (bad.has(i)) S.status[i] = 'err';
-      else if (L.cov.has(i)) S.status[i] = 'ok';
-      else {
-        if (!L.gap || L.gap.i !== i) L.gap = { i, t: L.now };
-        if (!final && L.now - L.gap.t < LIVE_WAIT_MS) break;
-        S.status[i] = 'err'; // overgeslagen en ook later niet meer gezegd
-      }
-      S.p++;
-    }
-    S.mism = 0;
-    L.sp = S.p;
-    const said = S.words.slice(Math.max(L.from, L.k - 7), L.k + 1).map(w => w.d).join(' ');
-    if (said) showHeard('', said);
-    if (S.p > before) afterProgress();
-    if (S.finished || L.words !== S.words || L.sp !== S.p) { render(); return; }
-    const st = S.status.slice();
-    for (let i = S.p; i <= L.k; i++) if (bad.has(i) || due.has(i)) st[i] = 'err'; else if (L.cov.has(i) && !open.has(i)) st[i] = 'ok';
-    render(st, Math.min(Math.max(S.p, L.k + 1), S.words.length - 1), st.map((s, i) => s !== S.status[i]));
-  }
-  // Voor testen: audio door de hele Tilawa-weg halen; live = in het tempo van een echte microfoon.
-  async function liveTest(samples, live) {
-    await loadModel();
-    S.listening = true; M.live = null; M.liveStale = false;
-    const t0 = performance.now();
-    for (let i = 0; i < samples.length && S.listening; i += 1600) {
-      livePush(samples.slice(i, i + 1600), 16000);
-      if (live) await new Promise(r => setTimeout(r, Math.max(0, t0 + (i + 1600) / 16 - performance.now())));
-    }
-    liveEnd();
-    while (M.live) await new Promise(r => setTimeout(r, 20));
-    S.listening = false;
-    return { ms: Math.round(performance.now() - t0) };
-  }
-
   // Voor testen: audio door de 16 kHz-omzetting en spraakdetectie halen; geeft de stukjes terug
   // zonder ze te verwerken.
   function vadTest(samples, rate) {
@@ -4206,7 +4045,6 @@
   // Voor testen: audio in echte tijd aanbieden, alsof je nu reciteert (met tussenstanden).
   // Geeft het aantal tussenstanden en de wachttijd na het laatste geluid.
   async function simulateLive(samples) {
-    if (isLive()) return liveTest(samples, true);
     await loadModel();
     const sleep = ms => new Promise(r => setTimeout(r, ms));
     S.listening = true; M.vad = newVad(); M.carry = new Float32Array(0); M.previewCount = 0;
@@ -4229,7 +4067,6 @@
       const buf = await fetch(src).then(r => r.arrayBuffer());
       samples = (await new OfflineAudioContext(1, 16000 * 60, 16000).decodeAudioData(buf)).getChannelData(0).slice();
     }
-    if (isLive()) return { segments: 1, ...await liveTest(samples, false) };
     const t0 = performance.now();
     if (isAsr()) {
       let last = null;
@@ -4597,9 +4434,7 @@
   function updateEngineUi() {
     const t = isModel();
     $('#langFld').hidden = t;
-    $('#srNote').textContent = t && isLive()
-      ? 'Proef: het model van Tilawa draait op je eigen apparaat; je stem verlaat je apparaat niet. Het luistert doorlopend mee en kleurt elk woord terwijl je reciteert. Een fout wordt soms pas een paar woorden later rood. Klopt een kleur niet, tik dan op het woord. De eerste keer wordt het eenmalig gedownload (ongeveer 42 MB, liefst via wifi).'
-      : t && isAsr()
+    $('#srNote').textContent = t && isAsr()
       ? 'Een Koran-spraakmodel (FastConformer) draait op je eigen apparaat; je stem verlaat je apparaat niet. Het schrijft uit wat je zegt, ook bij gewone stemmen, en vult geen woorden aan die je niet zei. De eerste keer wordt het eenmalig gedownload (ongeveer 100 MB, liefst via wifi); daarna werkt het ook zonder internet.'
       : t ? `Proef: het Koran-spraakmodel van Tarteel draait op je eigen apparaat; je stem verlaat je apparaat niet. Het model controleert per stukje (na een korte pauze) welke van de verwachte woorden je zei. De eerste keer wordt het eenmalig gedownload (ongeveer 65 MB, liefst via wifi).`
       : SR ? 'Je stem wordt via de spraakdienst van je browser (Google of Microsoft) omgezet naar tekst.'
