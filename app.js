@@ -596,7 +596,6 @@
   let lastScrolled = -1;
   const effVis = () => S.visOverride || settings.vis;
   function render(st = S.status, p = S.p, tent = null) {
-    recTouch();
     const vis = effVis();
     for (let i = 0; i < S.words.length; i++) {
       const w = S.words[i], s = st[i];
@@ -746,7 +745,6 @@
   function startAt(ai) {
     const a = S.ayahs[ai];
     if (!a) return;
-    recCut();
     for (let i = a.start; i < S.words.length; i++) S.status[i] = 'pending';
     for (let j = ai; j < S.ayahs.length; j++) { S.ayahs[j].done = false; S.ayahs[j].peeks = 0; }
     for (let i = a.start; i < S.words.length; i++) S.words[i].peeked = false;
@@ -837,7 +835,6 @@
     if (!w) return;
     const from = S.status[i];
     S.status[i] = to;
-    recCorrect(i, from);
     const a = S.ayahs[w.ai];
     if (a.done && a.snap) {
       const P = getProgress();
@@ -2591,229 +2588,6 @@
     box.appendChild(p);
   }
 
-  /* ---------- Opnames ---------- */
-  // Staat Opnemen aan, dan bewaart de app precies het geluid dat het spraakmodel hoort (16 kHz, mono),
-  // samen met het oordeel per woord. Alles blijft in deze browser, tot je het zelf opslaat of deelt.
-  const REC_MAX = 20 * 60, REC_MIN = 1.5; // seconden
-  const REC = { on: store.get('hifz:rec', false) === true, cur: null, last: null, timer: null, all: false, open: null, url: null };
-  let recDbP = null;
-  function recDb() {
-    if (!recDbP) {
-      recDbP = new Promise((ok, no) => {
-        const q = indexedDB.open('hifz-opnames', 1);
-        q.onupgradeneeded = () => { q.result.createObjectStore('meta', { keyPath: 'id' }); q.result.createObjectStore('audio'); };
-        q.onsuccess = () => ok(q.result);
-        q.onerror = () => no(q.error);
-      }).catch(e => { recDbP = null; throw e; });
-    }
-    return recDbP;
-  }
-  async function recTx(mode, fn) {
-    const db = await recDb();
-    return new Promise((ok, no) => {
-      const t = db.transaction(['meta', 'audio'], mode);
-      const r = fn(t.objectStore('meta'), t.objectStore('audio'));
-      t.oncomplete = () => ok(r && r.result);
-      t.onerror = t.onabort = () => no(t.error || new Error('opslaan mislukt'));
-    });
-  }
-  const recList = async () => (await recTx('readonly', m => m.getAll())).sort((x, y) => y.id - x.id);
-
-  function recStart() {
-    recFreeze();
-    // Vaste verwijzingen: zo klopt het oordeel ook nog als er intussen andere tekst geladen wordt.
-    REC.cur = { id: Date.now(), words: S.words, status: S.status, ayahs: S.ayahs, heard: S.heardAt || [], from: S.p, orig: {}, chunks: [], n: 0, engine: curModel(), hidden: effVis() === 'hidden' };
-    recUi();
-  }
-  function recPush(x) {
-    let r = REC.cur;
-    if (!r) return;
-    if (r.words !== S.words) { recStop(); recStart(); r = REC.cur; }
-    const o = new Int16Array(x.length);
-    for (let i = 0; i < x.length; i++) o[i] = Math.max(-1, Math.min(1, x[i])) * 32767;
-    r.chunks.push(o); r.n += o.length;
-    if (r.n >= REC_MAX * 16000) { recStop(); toast('De opname is gestopt na 20 minuten. De app luistert nog wel verder.', 'warn'); }
-  }
-  function recMeta(r) {
-    let end = r.from;
-    for (let i = r.from; i < r.words.length; i++) if (r.status[i] !== 'pending') end = i + 1;
-    const w = [];
-    for (let i = r.from; i < end; i++) {
-      const a = r.ayahs[r.words[i].ai];
-      const o = { k: `${a.sn}:${a.num}:${i - a.start + 1}`, d: r.words[i].d, s: r.status[i] };
-      if (r.heard[i] != null) o.h = r.heard[i];
-      if (r.orig[i] != null && r.orig[i] !== r.status[i]) o.was = r.orig[i]; // door jou verbeterd
-      w.push(o);
-    }
-    const f = r.ayahs[r.words[r.from] ? r.words[r.from].ai : 0];
-    return { id: r.id, sec: Math.round(r.n / 1600) / 10, engine: r.engine, hidden: r.hidden, start: f ? `${f.sn}:${f.num}` : '', w };
-  }
-  function recStop() {
-    const r = REC.cur;
-    if (!r) return;
-    REC.cur = null;
-    recUi();
-    if (r.n < REC_MIN * 16000) return;
-    const audio = new Blob(r.chunks);
-    r.chunks = [];
-    REC.last = r;
-    const meta = recMeta(r);
-    r.saved = recTx('readwrite', (m, a) => { m.put(meta); a.put(audio, r.id); })
-      .then(() => { renderRecs(); if (!G && !T && !MD && !D) toast('Opname bewaard bij Voortgang'); return true; })
-      .catch(() => { toast('De opname kon niet bewaard worden. Misschien is de opslag vol: wis oude opnames.', 'warn'); return false; });
-  }
-  // Het oordeel over de laatste woorden komt soms pas na het stoppen; ook verbeteringen komen er nog bij.
-  function recTouch() {
-    for (const r of [REC.cur, REC.last]) if (r && r.words === S.words) { r.status = S.status; r.heard = S.heardAt || r.heard; }
-    if (!REC.last || REC.timer) return;
-    REC.timer = setTimeout(recSync, 600);
-  }
-  function recSync() {
-    clearTimeout(REC.timer); REC.timer = null;
-    const r = REC.last;
-    if (!r) return;
-    const meta = recMeta(r);
-    r.saved.then(ok => ok && recTx('readwrite', m => { const q = m.getKey(r.id); q.onsuccess = () => { if (q.result != null) m.put(meta); }; }).then(renderRecs)).catch(() => { /* de opname zelf is al bewaard */ });
-  }
-  function recFreeze() { if (REC.last) { recSync(); REC.last = null; } }
-  // Opnieuw beginnen: wat er was afronden en, als de app nog luistert, een nieuwe opname starten.
-  function recCut() {
-    const going = !!REC.cur;
-    recStop(); recFreeze();
-    if (going) setTimeout(() => { if (S.listening && REC.on && !REC.cur && M.ctx) recStart(); }, 0);
-  }
-  function recCorrect(i, from) {
-    const r = REC.cur || REC.last;
-    if (r && r.words === S.words && i >= r.from && r.orig[i] == null) r.orig[i] = from;
-  }
-  function recPause() { const p = $('#recList audio'); if (p && !p.paused) p.pause(); }
-  function recUi() {
-    const b = $('#recBtn');
-    b.setAttribute('aria-pressed', String(REC.on));
-    b.classList.toggle('live', !!REC.cur);
-    $('#recLbl').textContent = REC.on ? 'Aan' : 'Opnemen';
-    updateDock();
-  }
-  function toggleRec() {
-    if (!REC.on && !isModel()) { toast('Opnemen werkt niet met Google. Kies bij Instellingen > Herkenning voor FastConformer.', 'warn'); return; }
-    REC.on = !REC.on;
-    store.set('hifz:rec', REC.on);
-    if (REC.on && S.listening && M.ctx) recStart();
-    else if (!REC.on) recStop();
-    recUi();
-    if (REC.on && !S.listening) toast('Opname staat aan. Tik op de microfoon en reciteer.');
-  }
-
-  // Een gewoon WAV-bestand; het oordeel per woord zit er als extra blok achteraan in.
-  async function recFile(id) {
-    const [meta, audio] = await Promise.all([recTx('readonly', m => m.get(id)), recTx('readonly', (m, a) => a.get(id))]);
-    if (!meta || !audio) throw new Error('opname niet gevonden');
-    let info = new TextEncoder().encode(JSON.stringify({ app: 'hifz-trainer', version: 1, ...meta }));
-    if (info.length % 2) { const p = new Uint8Array(info.length + 1).fill(32); p.set(info); info = p; }
-    const h = new DataView(new ArrayBuffer(44)), t = (o, s) => { for (let i = 0; i < 4; i++) h.setUint8(o + i, s.charCodeAt(i)); };
-    t(0, 'RIFF'); h.setUint32(4, 36 + audio.size + 8 + info.length, true); t(8, 'WAVE'); t(12, 'fmt ');
-    h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, 16000, true); h.setUint32(28, 32000, true); h.setUint16(32, 2, true); h.setUint16(34, 16, true);
-    t(36, 'data'); h.setUint32(40, audio.size, true);
-    const x = new DataView(new ArrayBuffer(8));
-    for (let i = 0; i < 4; i++) x.setUint8(i, 'hifz'.charCodeAt(i));
-    x.setUint32(4, info.length, true);
-    const d = new Date(id), z = n => String(n).padStart(2, '0');
-    return new File([h.buffer, audio, x.buffer, info], `hifz-${(meta.start || 'opname').replace(':', '-')}-${dkey(d)}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.wav`, { type: 'audio/wav' });
-  }
-  const recTouchDevice = () => !!(window.matchMedia && matchMedia('(pointer: coarse)').matches && navigator.canShare);
-  async function recShare(id) {
-    try {
-      const f = await recFile(id);
-      if (recTouchDevice() && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); return; }
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(f);
-      a.download = f.name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      toast('Opgeslagen bij je downloads.');
-    } catch (e) { if (!e || e.name !== 'AbortError') toast('Opslaan lukt niet: ' + ((e && e.message) || e), 'warn'); }
-  }
-  function recTitle(m) {
-    const first = m.w.length ? m.w[0].k : m.start + ':1', last = m.w.length ? m.w[m.w.length - 1].k : first;
-    const [s1, a1] = first.split(':').map(Number), [s2, a2] = last.split(':').map(Number);
-    const nm = n => (S.list[n - 1] || {}).en || 'Surah ' + n;
-    return s1 !== s2 ? `${nm(s1)} ${a1} – ${nm(s2)} ${a2}` : `${nm(s1)} ${a1}${a2 !== a1 ? '–' + a2 : ''}`;
-  }
-  const recDur = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-  function recClose() { REC.open = null; if (REC.url) { URL.revokeObjectURL(REC.url); REC.url = null; } }
-  let recDraw = 0;
-  async function renderRecs() {
-    const turn = ++recDraw;
-    let list;
-    try { list = await recList(); } catch { $('#recSum').textContent = 'Opnames bewaren lukt niet in deze browser.'; return; }
-    if (turn !== recDraw) return;
-    const player = $('#recList audio');
-    if (player && !player.paused) return; // niet onder het luisteren opnieuw opbouwen
-    const mb = list.reduce((t, m) => t + m.sec * 0.032, 0);
-    $('#recSum').textContent = list.length
-      ? `${list.length} opname${list.length === 1 ? '' : 's'}, ${mb < 10 ? mb.toFixed(1).replace('.', ',') : Math.round(mb)} MB. Ze staan alleen op dit apparaat en zitten niet in je back-up.`
-      : 'Nog geen opnames. Zet boven de tekst "Opnemen" aan en reciteer; hier luister je het terug. Opnames blijven op dit apparaat.';
-    const all = $('#recAll');
-    all.hidden = list.length <= 5;
-    all.textContent = REC.all ? 'Minder' : 'Alle opnames';
-    const ul = $('#recList');
-    ul.innerHTML = '';
-    for (const m of REC.all ? list : list.slice(0, 5)) {
-      const li = document.createElement('li'), b = document.createElement('button');
-      b.type = 'button'; b.className = 'rec-row';
-      b.setAttribute('aria-expanded', String(REC.open === m.id));
-      b.innerHTML = '<span><b></b><small></small></span><span class="cnt"></span>';
-      const d = new Date(m.id), err = m.w.filter(x => x.s === 'err').length;
-      b.querySelector('b').textContent = recTitle(m);
-      b.querySelector('small').textContent = `${fmtDay(dkey(d))} om ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} · ${recDur(m.sec)}`;
-      const c = b.querySelector('.cnt');
-      c.textContent = !m.w.length ? 'niets herkend' : err ? `${err} fout${err === 1 ? '' : 'en'}` : 'geen fouten';
-      if (err || !m.w.length) c.classList.add('bad');
-      b.onclick = () => { const same = REC.open === m.id; recPause(); recClose(); if (!same) REC.open = m.id; renderRecs(); };
-      li.appendChild(b);
-      if (REC.open === m.id) li.appendChild(recDetail(m));
-      ul.appendChild(li);
-    }
-  }
-  function recDetail(m) {
-    const box = document.createElement('div');
-    box.className = 'rec-open';
-    const p = document.createElement('audio');
-    p.controls = true;
-    p.addEventListener('play', () => { if (S.listening) stopListening(); if (play.on) { play.on = false; audio.pause(); markPlaying(); updateDock(); } });
-    if (REC.url) p.src = REC.url;
-    else recFile(m.id).then(f => { if (REC.open === m.id) { REC.url = REC.url || URL.createObjectURL(f); p.src = REC.url; } }).catch(() => toast('Deze opname kan niet worden afgespeeld.', 'warn'));
-    const t = document.createElement('div');
-    t.className = 'rec-text'; t.lang = 'ar';
-    for (const x of m.w) { const s = document.createElement('span'); s.className = x.s; s.textContent = x.d; t.append(s, ' '); }
-    const acts = document.createElement('div');
-    acts.className = 'rec-acts';
-    const save = document.createElement('button'), del = document.createElement('button');
-    save.type = del.type = 'button'; save.className = del.className = 'btn sm';
-    save.textContent = recTouchDevice() ? 'Delen' : 'Opslaan als bestand';
-    save.onclick = () => recShare(m.id);
-    del.textContent = 'Wissen';
-    del.onclick = () => {
-      if (!del.dataset.sure) { del.dataset.sure = '1'; del.textContent = 'Zeker weten?'; setTimeout(() => { delete del.dataset.sure; del.textContent = 'Wissen'; }, 4000); return; }
-      p.pause(); recClose();
-      if (REC.last && REC.last.id === m.id) REC.last = null;
-      recTx('readwrite', (a, b) => { a.delete(m.id); b.delete(m.id); }).then(renderRecs).catch(() => toast('Wissen lukt niet.', 'warn'));
-    };
-    acts.append(save, del);
-    box.append(p, t, acts);
-    return box;
-  }
-  function initRec() {
-    $('#recBtn').addEventListener('click', toggleRec);
-    $('#recAll').addEventListener('click', () => { REC.all = !REC.all; renderRecs(); });
-    audio.addEventListener('play', recPause);
-    window.addEventListener('pagehide', () => { if (REC.cur) recStop(); }); // zo veel mogelijk redden als je de app sluit
-    recUi();
-    renderRecs();
-  }
-
   /* ---------- Back-up ---------- */
   const isDay = k => typeof k === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(k);
   const isAyahKey = k => /^\d{1,3}:\d{1,3}$/.test(k);
@@ -4099,7 +3873,6 @@
       src.connect(M.node); M.node.connect(M.sink); M.sink.connect(M.ctx.destination);
       M.vad = newVad();
       M.carry = new Float32Array(0);
-      if (REC.on) recStart(); else recFreeze();
       M.node.port.onmessage = e => feed(e.data, M.ctx.sampleRate);
       lastScrolled = -1;
       render();
@@ -4115,7 +3888,6 @@
 
   function stopCapture() {
     if (M.vad && M.vad.speaking) flushSegment(true);
-    recStop();
     if (M.node) { M.node.port.onmessage = null; try { M.node.disconnect(); } catch { /* niets */ } }
     if (M.stream) M.stream.getTracks().forEach(t => t.stop());
     if (M.ctx) M.ctx.close().catch(() => {});
@@ -4137,7 +3909,6 @@
       out[i] = s / (b - a);
     }
     M.carry = data.slice(Math.floor(outLen * ratio));
-    recPush(out);
     vadPush(out);
   }
 
@@ -4353,7 +4124,6 @@
   function stopAudio() {
     play.on = false;
     audio.pause();
-    recPause();
     markPlaying();
     updateDock();
   }
@@ -4389,7 +4159,7 @@
     updateFocus();
     $('#micBtn').classList.toggle('on', S.listening);
     $('#micBtn').setAttribute('aria-pressed', S.listening);
-    $('#micLbl').textContent = S.listening ? (REC.cur ? 'Ik luister en neem op… tik om te stoppen' : 'Ik luister… tik om te stoppen') : 'Tik op de microfoon en reciteer';
+    $('#micLbl').textContent = S.listening ? 'Ik luister… tik om te stoppen' : 'Tik op de microfoon en reciteer';
     $('#playBtn').classList.toggle('on', play.on);
     $('#playLbl').textContent = play.on ? 'Pauze' : 'Luister';
   }
@@ -4502,7 +4272,6 @@
     $('#gearBtn').setAttribute('aria-pressed', String(t === 'instel'));
     body.dataset.tab = t;
     document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === (t === 'reciteer' ? 'kies' : t))));
-    if (t === 'dash' && changed) renderRecs();
     if (changed && window.scrollTo) window.scrollTo(0, 0);
     if (t === 'reciteer' && S.view === 'page') requestAnimationFrame(fitPage);
   }
@@ -4579,7 +4348,6 @@
     $('#goalFld').hidden = settings.goalMode !== 'vast';
     $('#goalMode').addEventListener('change', e => { settings.goalMode = e.target.value === 'vast' ? 'vast' : 'auto'; settings.goalAt = Date.now(); $('#goalFld').hidden = settings.goalMode !== 'vast'; saveSettings(); renderStats(); });
 
-    initRec();
     $('#micBtn').addEventListener('click', () => S.listening ? stopListening() : startListening());
     $('#playBtn').addEventListener('click', () => play.on ? stopAudio() : startAudio(S.finished ? 0 : currentAyah()));
     $('#hintBtn').addEventListener('click', hint);
@@ -4711,7 +4479,7 @@
   }
 
   // Voor testen in de console: hifz.say('بسم الله الرحمن الرحيم')
-  window.hifz = { rec: REC, recList, recFile, startDay, dayState, dayInfo: () => D, reviewToday, setMaxRev, weakSpots, startWeakDrill, strength, say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, renderStats, startQuiz, quizState: () => T, mutState: () => MD, pickQuiz, mutPairs, lcsMask, showMutList, showMutPair, startMutDrill, dailyGoal, achStats, bestStreak, flushTime, time: TIME, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
+  window.hifz = { startDay, dayState, dayInfo: () => D, reviewToday, setMaxRev, weakSpots, startWeakDrill, strength, say: t => commit(t), hear: t => preview(t), state: S, guide: () => G, startGuide, markKnown, dueRuns, audio, settings, importBackup, exportBackup, modelTestAudio, simulateLive, vadTest, loadPages, loadRange, portionKeys, startGuideKeys, correctWord, thr: () => VERIFY_THR, loadQuranIndex, loadMorph, morphOf, openWordInfo, toggleWord, practiceWords, gradeWord, listWords, renderWords, mergeProgress, wordKey, loadTranslation, setTranslation, showSimilarDialog, loadTajweed, parseTajweed, tjAssign, setTajweed, fillTajweed, showTajweedLegend, showLearned, mergeLearn, showTab, renderStats, startQuiz, quizState: () => T, mutState: () => MD, pickQuiz, mutPairs, lcsMask, showMutList, showMutPair, startMutDrill, dailyGoal, achStats, bestStreak, flushTime, time: TIME, mergeRemote, syncNow, sync: SB, deviceId, fcHear: t => { newUtt(); applyHeard({ utt: M.utt }, t); }, learnState: () => ({ alias: settings.fcAlias || [], strict: settings.fcStrict || [], heardAt: S.heardAt }), similarAyat, checkElsewhere, overviewData, forecast, openOverview, model: M, setThr: t => { VERIFY_THR = t; } };
   init();
 
   // Installeerbaar en offline (alleen als de app via een website draait, niet als los bestand).
