@@ -1,6 +1,6 @@
 {
   "_attn_implementation_autoset": true,
-  "_name_or_path": "C:\\Users\\Ouggaalli\\AppData\\Local\\Temp\\claude\\351d3008729faacb\\d89f2a59-dd4f-4c27-b53d-16573ad11242\\scratchpad\\src\\tiny",
+  "_name_or_path": "whisper-tiny-ar-quran-v2",
   "activation_dropout": 0.0,
   "activation_function": "gelu",
   "apply_spec_augment": false,
